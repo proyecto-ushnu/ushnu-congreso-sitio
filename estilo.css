@@ -224,3 +224,6 @@ th .orden span::after { content: '↕'; opacity: .35; font-size: .8em; }
 th[aria-sort="ascending"] .orden span::after { content: '↑'; opacity: 1; }
 th[aria-sort="descending"] .orden span::after { content: '↓'; opacity: 1; }
 th.n .orden { flex-direction: row-reverse; }
+/* Similitud con pocos datos: sin color ni porcentaje, solo el número */
+.matriz td.insuf { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0,0,0,.04) 4px 8px); color: #6b6b6b; }
+.aviso-datos { background: #fff3cd; color: #5c4400; padding: .5em .75em; border-radius: 6px; font-size: .92em; }

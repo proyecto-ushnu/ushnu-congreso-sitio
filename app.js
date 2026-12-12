@@ -321,7 +321,8 @@
     const x = dc.sbsc, f = (t) => leido(t) + ', ' + new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Lima' });
     const sb = x && x.consultado ? ` · Agendas del SBSC y dictámenes de SPLEY: última consulta completa el ${f(x.consultado)}` : '';
     const av = x && x.reutilizado ? `<p class="aviso-datos">La consulta al SBSC del ${f(x.fallo)} no respondió: las agendas, los videos y los dictámenes de las sesiones sin acta son los de la última consulta completa (${f(x.consultado)}). Lo demás está al día.</p>` : '';
-    return `<p class="meta">Publicado el ${f(dc.actualizado)}${sb}</p>${av}`;
+    const ex = x && (x.expedientes_sin_respuesta || []).length ? `<p class="aviso-datos">En la última consulta no respondieron ${x.expedientes_sin_respuesta.length === 1 ? 'el expediente' : 'los expedientes'} de SPLEY de ${x.expedientes_sin_respuesta.length === 1 ? 'la proposición' : 'las proposiciones'} ${x.expedientes_sin_respuesta.join(', ')}: sus dictámenes son los de una consulta anterior.</p>` : '';
+    return `<p class="meta">Publicado el ${f(dc.actualizado)}${sb}</p>${av}${ex}`;
   }
 
   const AYUDA_COMISIONES = `<p>Datos de las páginas de comisiones de la cámara: sesiones, documentos publicados y la hoja de asistencia («declaración jurada» o «constancia de asistencia») de cada sesión, leída automáticamente.</p>

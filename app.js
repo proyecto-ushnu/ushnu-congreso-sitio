@@ -109,19 +109,28 @@
     return { out, radio: Math.min(((1 - r0) / (filas - 1)) * 0.42, entreVecinos * 0.45) };
   }
 
-  // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha.
-  // No reordena `d.siglas`: ese array indexa los códigos de bancada impresos en las actas.
-  const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
+  // Ordena las bancadas por su coordenada media en el eje horizontal del PCA.
+  function ordenBancadas(d, e) {
+    const w = d.alianzas?.find((x) => x.id === 'todo') || d.alianzas?.[0];
+    const x = new Map((w?.metodos?.pca?.['2']?.puntos || []).map(([i, x]) => [i, x]));
+    const medias = new Map();
+    d.parlamentarios.forEach((_, i) => {
+      const s = d.sigla(e, i), valor = x.get(i);
+      if (!Number.isFinite(valor)) return;
+      const a = medias.get(s) || [0, 0];
+      medias.set(s, [a[0] + valor, a[1] + 1]);
+    });
+    return d.siglas.map((s) => s.sigla).sort((a, b) =>
+      (medias.get(a)?.[0] / medias.get(a)?.[1] ?? Infinity) -
+      (medias.get(b)?.[0] / medias.get(b)?.[1] ?? Infinity));
+  }
 
   function hemiciclo(d, e, modo, rotulo) {
-    const orden = [
-      ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
-      ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
-    ];
+    const orden = ordenBancadas(d, e);
     const prio = 'SNARPp' + LICENCIA + 'a-?';
     const gente = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
       .filter((g) => g.v !== '-')
-      .sort((a, b) => (orden.indexOf(a.s) - orden.indexOf(b.s)) || (prio.indexOf(a.v) - prio.indexOf(b.v)) || a.m.nombre.localeCompare(b.m.nombre));
+      .sort((a, b) => (orden.indexOf(a.s) - orden.indexOf(b.s)) || a.m.nombre.localeCompare(b.m.nombre));
     const { out, radio } = asientos(gente.length);
     const m = Math.max(0.06, radio + 0.01);  // margen del lienzo: que los asientos de los extremos no se corten
     const puntos = gente.map((g, k) => {

@@ -109,8 +109,15 @@
     return { out, radio: Math.min(((1 - r0) / (filas - 1)) * 0.42, entreVecinos * 0.45) };
   }
 
+  // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha.
+  // No reordena `d.siglas`: ese array indexa los códigos de bancada impresos en las actas.
+  const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
+
   function hemiciclo(d, e, modo, rotulo) {
-    const orden = d.siglas.map((s) => s.sigla);
+    const orden = [
+      ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
+      ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
+    ];
     const prio = 'SNARPp' + LICENCIA + 'a-?';
     const gente = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
       .filter((g) => g.v !== '-')

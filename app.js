@@ -109,19 +109,46 @@
     return { out, radio: Math.min(((1 - r0) / (filas - 1)) * 0.42, entreVecinos * 0.45) };
   }
 
-  // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha.
-  // No reordena `d.siglas`: ese array indexa los códigos de bancada impresos en las actas.
-  const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
+  // Coordenadas PCA del periodo completo. Se usan para ordenar bancadas por el
+  // centro de sus integrantes y, dentro de cada bancada, ordenar sus escaños.
+  function ordenPca(d) {
+    const w = d.alianzas?.find((x) => x.id === 'todo') || d.alianzas?.[0];
+    const puntos = w?.metodos?.pca?.['2']?.puntos || [];
+    return new Map(puntos.map(([i, x, y]) => [i, [x, y]]));
+  }
 
   function hemiciclo(d, e, modo, rotulo) {
-    const orden = [
-      ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
-      ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
-    ];
+    const pca = ordenPca(d);
     const prio = 'SNARPp' + LICENCIA + 'a-?';
-    const gente = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
-      .filter((g) => g.v !== '-')
-      .sort((a, b) => (orden.indexOf(a.s) - orden.indexOf(b.s)) || (prio.indexOf(a.v) - prio.indexOf(b.v)) || a.m.nombre.localeCompare(b.m.nombre));
+    const miembros = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
+      .filter((g) => g.v !== '-');
+    const grupos = new Map();
+    miembros.forEach((g) => {
+      if (!grupos.has(g.s)) grupos.set(g.s, []);
+      grupos.get(g.s).push(g);
+    });
+    const ordenSiglas = new Map(d.siglas.map((s, i) => [s.sigla, i]));
+    const centro = (grupo) => {
+      const coords = grupo.map((g) => pca.get(g.i)).filter(Boolean);
+      if (!coords.length) return null;
+      return coords.reduce((a, p) => [a[0] + p[0] / coords.length, a[1] + p[1] / coords.length], [0, 0]);
+    };
+    const ordenaPca = (a, b) => {
+      const pa = pca.get(a.i), pb = pca.get(b.i);
+      if (pa && pb && (pa[0] !== pb[0] || pa[1] !== pb[1])) return (pa[0] - pb[0]) || (pa[1] - pb[1]);
+      if (pa && !pb) return -1;
+      if (!pa && pb) return 1;
+      return (prio.indexOf(a.v) - prio.indexOf(b.v)) || a.m.nombre.localeCompare(b.m.nombre);
+    };
+    const gente = [...grupos.entries()]
+      .sort(([sa, ga], [sb, gb]) => {
+        const pa = centro(ga), pb = centro(gb);
+        if (pa && pb && (pa[0] !== pb[0] || pa[1] !== pb[1])) return (pa[0] - pb[0]) || (pa[1] - pb[1]);
+        if (pa && !pb) return -1;
+        if (!pa && pb) return 1;
+        return (ordenSiglas.get(sa) ?? Infinity) - (ordenSiglas.get(sb) ?? Infinity) || sa.localeCompare(sb);
+      })
+      .flatMap(([, grupo]) => grupo.sort(ordenaPca));
     const { out, radio } = asientos(gente.length);
     const m = Math.max(0.06, radio + 0.01);  // margen del lienzo: que los asientos de los extremos no se corten
     const puntos = gente.map((g, k) => {
@@ -131,7 +158,7 @@
     }).join('');
     const n = {};
     gente.forEach((g) => { const k = modo === 'bancada' ? g.s : g.v; n[k] = (n[k] || 0) + 1; });
-    const claves = modo === 'bancada' ? orden.filter((s) => n[s]) : prio.split('').filter((v) => n[v]);
+    const claves = modo === 'bancada' ? d.siglas.map((s) => s.sigla).filter((s) => n[s]) : prio.split('').filter((v) => n[v]);
     const leyenda = claves.map((k) => modo === 'bancada'
       ? `<li><span class="punto" style="background:${d.color[k]}"></span>${esc(d.siglas.find((s) => s.sigla === k).nombre)} (${k})<b>${n[k]}</b></li>`
       : `<li><span class="punto" style="background:${VOTO[k][1]}"></span>${VOTO[k][0]}<b>${n[k]}</b></li>`).join('');

@@ -227,3 +227,7 @@ th.n .orden { flex-direction: row-reverse; }
 /* Similitud con pocos datos: sin color ni porcentaje, solo el número */
 .matriz td.insuf { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0,0,0,.04) 4px 8px); color: #6b6b6b; }
 .aviso-datos { background: #fff3cd; color: #5c4400; padding: .5em .75em; border-radius: 6px; font-size: .92em; }
+
+/* Lista de comisiones: el desglose de sesiones y votaciones se muestra a pedido («Ver el desglose…»). */
+.tabla-comisiones .det { display: none; }
+.tabla-comisiones.con-det .det { display: table-cell; }

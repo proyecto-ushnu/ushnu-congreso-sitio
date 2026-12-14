@@ -109,15 +109,8 @@
     return { out, radio: Math.min(((1 - r0) / (filas - 1)) * 0.42, entreVecinos * 0.45) };
   }
 
-  // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha.
-  // No reordena `d.siglas`: ese array indexa los códigos de bancada impresos en las actas.
-  const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
-
   function hemiciclo(d, e, modo, rotulo) {
-    const orden = [
-      ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
-      ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
-    ];
+    const orden = d.siglas.map((s) => s.sigla);
     const prio = 'SNARPp' + LICENCIA + 'a-?';
     const gente = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
       .filter((g) => g.v !== '-')
@@ -305,11 +298,12 @@
     const n = cuenta(e), imp = impresosDe(e), k = Object.keys(imp).length;
     const tot = (x) => `Sí ${x.S ?? '—'} · No ${x.N ?? '—'} · Abst. ${x.A ?? '—'}`;
     if (e.modo === 'agregado') return `${desenlaceCom(e)}${k ? ' · ' + tot(imp) : ''} · <span class="etq">Resultado informado por el Congreso · sin desglose nominal</span>`;
-    const ident = (n.S || 0) + (n.N || 0) + (n.A || 0);
+    if (e.desglose === 'pendiente') return `${desenlaceCom(e)} · <span class="etq aviso">nombres pendientes de extracción</span> <span class="meta">la fuente nombra a los votantes en el texto, pero aún no se leyeron; no son cero votos</span>`;
     return `${desenlaceCom(e)} · ${e.desglose === 'completo' ? '' : 'nombres: '}${tot({ S: n.S || 0, N: n.N || 0, A: n.A || 0 })}${e.sin_atribuir ? ` · <span class="meta">resultado oficial ${Object.entries(impresosDe(e)).map(([k, n]) => `${n} ${{ S: 'a favor', N: 'en contra', A: n === 1 ? 'abstención' : 'abstenciones' }[k]}`).join(', ')}: ${e.sin_atribuir} voto${e.sin_atribuir > 1 ? 's' : ''} sin atribuir</span>` : ''}`;
   }
-  const DESGLOSE = { parcial: 'lista incompleta', discrepancia: 'discrepancia entre fuentes', sin_total: 'lista sin total oficial' };
-  const etqDesglose = (e) => (DESGLOSE[e.desglose] ? `<span class="etq${e.desglose === 'sin_total' ? '' : ' aviso'}">${DESGLOSE[e.desglose]}</span>` : '');
+  const IDENT = { grupo: 'grupo ambiguo de pasajes, no confirmado', discrepante: 'listas discrepantes (votación identificada)', incierta: 'correspondencia por revisar' };
+  const DESGLOSE = { parcial: 'lista incompleta', discrepancia: 'discrepancia entre fuentes', sin_total: 'lista sin total oficial', conflicto: 'conflicto de identidad en la lista', pendiente: 'nombres pendientes de extracción' };
+  const etqDesglose = (e) => `${DESGLOSE[e.desglose] ? `<span class="etq${e.desglose === 'sin_total' ? '' : ' aviso'}">${DESGLOSE[e.desglose]}</span>` : ''}${IDENT[e.identidad] ? `<span class="etq aviso" title="Ver la nota de la votación">${IDENT[e.identidad]}</span>` : ''}`;
   const fuentesCom = (e) => (e.fuentes || []).map(([t, u]) => (/^https?:/.test(u) ? `<a href="${esc(u)}">${esc(t)}</a>` : esc(t))).join(' · ');
 
   // Celebrada acreditada: hay documentos o votaciones publicadas. Sin ellos y con fecha pasada, estado desconocido.
@@ -323,13 +317,25 @@
       nominales: acreditadas.filter((s) => s.nn).length };
   }
   const coberturaTxt = (a) => `${a.leidas} de ${a.acreditadas} sesiones celebradas acreditadas (${pct(a.leidas, a.acreditadas)})`;
-  // Frescura: fecha de publicación y, aparte, la última consulta completa al SBSC (y si se reutilizó).
+  // Frescura, por separado: publicación, último intento, versión validada que se muestra, recursos conservados y
+  // la consulta al SBSC (último intento y último éxito completo; una consulta parcial no cuenta como completa).
   function frescura(dc) {
-    const x = dc.sbsc, f = (t) => leido(t) + ', ' + new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Lima' });
-    const sb = x && x.consultado ? ` · Agendas del SBSC y dictámenes de SPLEY: última consulta completa el ${f(x.consultado)}` : '';
-    const av = x && x.reutilizado ? `<p class="aviso-datos">La consulta al SBSC del ${f(x.fallo)} no respondió: las agendas, los videos y los dictámenes de las sesiones sin acta son los de la última consulta completa (${f(x.consultado)}). Lo demás está al día.</p>` : '';
-    const ex = x && (x.expedientes_sin_respuesta || []).length ? `<p class="aviso-datos">En la última consulta no respondieron ${x.expedientes_sin_respuesta.length === 1 ? 'el expediente' : 'los expedientes'} de SPLEY de ${x.expedientes_sin_respuesta.length === 1 ? 'la proposición' : 'las proposiciones'} ${x.expedientes_sin_respuesta.join(', ')}: sus dictámenes son los de una consulta anterior.</p>` : '';
-    return `<p class="meta">Publicado el ${f(dc.actualizado)}${sb}</p>${av}${ex}`;
+    const x = dc.sbsc, val = dc.validacion, rec = dc.recursos;
+    const f = (t) => (t ? leido(t) + ', ' + new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Lima' }) : 'fecha desconocida');
+    const dias = (t) => Math.floor((Date.now() - new Date(t)) / 864e5);
+    const partes = [`Publicado el ${f(dc.actualizado)}`];
+    if (val) partes.push(`datos de comisiones: ${val.estado === 'validada' ? 'versión validada' : 'última versión válida'} del ${f(val.version_valida)}${val.estado !== 'validada' ? ` (último intento: ${f(val.ultimo_intento)})` : ''}`);
+    let av = '';
+    if (val && val.estado === 'conservada') av += `<p class="aviso-datos">${esc(val.motivo)}${val.version_valida ? ` Esa versión tiene ${dias(val.version_valida)} día${dias(val.version_valida) === 1 ? '' : 's'}.` : ''}</p>`;
+    if (rec && rec.conservados) av += `<p class="aviso-datos">En la consulta del ${f(rec.ejecucion)}, ${rec.conservados} recurso${rec.conservados === 1 ? '' : 's'} (sesiones, documentos, hojas o votaciones) no respondi${rec.conservados === 1 ? 'ó' : 'eron'} o vin${rec.conservados === 1 ? 'o' : 'ieron'} vacío${rec.conservados === 1 ? '' : 's'}: se muestra su última extracción válida, y cada sesión afectada lo indica con «Datos conservados». Una respuesta vacía no se toma como retirada.</p>`;
+    if (x) {
+      const exito = x.ultimo_exito_completo ?? (x.reutilizado ? '' : x.consultado);
+      const intento = x.ultimo_intento || x.consultado;
+      partes.push(`agendas del SBSC y dictámenes de SPLEY: último intento el ${f(intento)}, última consulta completa ${exito ? 'el ' + f(exito) : 'desconocida'}`);
+      const sinResp = [...(x.agendas_sin_respuesta || []).map((s) => `la agenda de la sesión ${s}`), ...(x.expedientes_sin_respuesta || []).map((n) => `el expediente de la proposición ${n}`)];
+      if (x.reutilizado) av += `<p class="aviso-datos">La consulta al SBSC y SPLEY del ${f(intento)} fue parcial${x.motivo ? ' (no respondió)' : ''}${sinResp.length ? `: faltaron ${sinResp.slice(0, 8).join(', ')}${sinResp.length > 8 ? ` y ${sinResp.length - 8} más` : ''}` : ''}. Lo que faltó se muestra con lo obtenido en una consulta anterior.</p>`;
+    }
+    return `<p class="meta">${partes.join(' · ')}</p>${av}`;
   }
 
   const AYUDA_COMISIONES = `<p>Datos de las páginas de comisiones de la cámara: sesiones, documentos publicados y la hoja de asistencia («declaración jurada» o «constancia de asistencia») de cada sesión, leída automáticamente.</p>
@@ -338,6 +344,21 @@
     <p><b>Hoja de asistencia no legible</b>: la hoja está publicada pero no se pudo leer; se puede consultar en el PDF. Las hojas escaneadas o partidas en varias páginas se leen por su disposición o se transcriben mirando cada firma, y se indica cómo.</p>
     <p><b>Asistencia pendiente</b>: la sesión se celebró pero no hay hoja ni otra evidencia explícita de quién asistió. Haber votado no cuenta como asistencia. Esas sesiones no entran en los porcentajes de asistencia, y se dice cuántas quedan fuera.</p>
     <p>La Cámara de Diputados publica los documentos de cada sesión con cerca de un mes de retraso.</p>`;
+
+  // Nombre corto verificable: el oficial sin «Comisión (Especial) de» y, si es muy largo, su comienzo con «…».
+  function nombreCorto(n) {
+    const s = n.replace(/^Comisi[oó]n\s+(Especial\s+)?(de\s+(la\s+|los\s+|las\s+)?)?/i, '');
+    const t = s.charAt(0).toUpperCase() + s.slice(1);
+    return t.length <= 60 ? t : t.slice(0, t.lastIndexOf(' ', 57)) + '…';
+  }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-ver-det]');
+    if (!b) return;
+    const on = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', on);
+    b.textContent = on ? 'Ocultar el desglose' : 'Ver el desglose de sesiones y votaciones';
+    document.querySelector('.tabla-comisiones')?.classList.toggle('con-det', on);
+  });
 
   async function comisiones(c, id, modo, extra) {
     const [d, dc] = await Promise.all([cargar(c), cargarComisiones(c)]);
@@ -351,14 +372,19 @@
       const sin = ses.filter((s) => { const e = estadoSesion(s); return e.docs && !s.acta && !s.vot; }).length;
       const vs = com.votaciones || [], cuenta = (...ds) => vs.filter((e) => ds.includes(e.desglose)).length;
       const nc = cuenta('completo'), nst = cuenta('sin_total'), npar = cuenta('parcial', 'discrepancia'), nag = cuenta('sin_desglose'), ni = vs.filter((e) => e.info).length;
-      const k = [com.nombre, a.acreditadas, a.desconocidas, a.leidas, a.tit ? a.pres / a.tit : -1, sin, nc, nst, npar, nag, ni];
-      return `<tr data-k="${esc(JSON.stringify(k))}"><td><a href="#/${c}/comisiones/${com.id}">${esc(com.nombre)}</a>${com.tipo.includes('especial') ? ' <span class="etq">especial</span>' : ''}</td>
-        <td class="n">${a.acreditadas}</td><td class="n">${a.desconocidas || '—'}</td><td class="n">${a.leidas}</td><td class="n">${pct(a.pres, a.tit)}<br><span class="meta">cobertura ${pct(a.leidas, a.acreditadas)}</span></td><td class="n">${sin || '—'}</td><td class="n">${nc || '—'}</td><td class="n">${nst || '—'}</td><td class="n">${npar || '—'}</td><td class="n">${nag || '—'}</td><td class="n">${ni || '—'}${com.alianzas ? ' <span class="etq">mapa</span>' : ''}</td></tr>`;
+      const npen = cuenta('pendiente', 'conflicto');
+      const k = [nombreCorto(com.nombre), a.acreditadas, a.leidas, a.tit ? a.pres / a.tit : -1, vs.length, ni, a.desconocidas, sin, nc, nst, npar + npen, nag];
+      return `<tr data-k="${esc(JSON.stringify(k))}"><td><a href="#/${c}/comisiones/${com.id}" title="${esc(com.nombre)}">${esc(nombreCorto(com.nombre))}</a>${com.tipo.includes('especial') ? ' <span class="etq">especial</span>' : ''}</td>
+        <td class="n">${a.acreditadas}</td><td class="n">${a.leidas}</td><td class="n">${pct(a.pres, a.tit)}<br><span class="meta">cobertura ${pct(a.leidas, a.acreditadas)}</span></td><td class="n">${vs.length || '—'}</td><td class="n">${ni || '—'}${com.alianzas ? ' <span class="etq">mapa</span>' : ''}</td>
+        <td class="n det">${a.desconocidas || '—'}</td><td class="n det">${sin || '—'}</td><td class="n det">${nc || '—'}</td><td class="n det">${nst || '—'}</td><td class="n det">${npar + npen || '—'}</td><td class="n det">${nag || '—'}</td></tr>`;
     }).join('');
+    // Membresías, no personas: quien integra dos comisiones cuenta dos veces.
+    const tits = dc.comisiones.flatMap((com) => com.miembros.filter((m) => m.vigente && (m.tramos || []).slice(-1)[0]?.papel === 'Titular').map((m) => m.id));
     return `${titulo('h1', `${CAMARAS[c]}: comisiones`, AYUDA_COMISIONES)}
-      <p class="meta">${dc.comisiones.length} comisiones. «Celebradas acreditadas»: con documentos o votaciones publicadas; «estado desconocido»: fecha pasada y nada publicado. La cobertura es la parte de las acreditadas con asistencia leída. Pulsa el título de una columna para ordenar por ella.</p>
+      <p class="meta">${dc.comisiones.length} comisiones · ${tits.length} membresías titulares observadas en las hojas de asistencia (${new Set(tits).size} personas distintas: una persona puede integrar varias comisiones). «Celebradas acreditadas»: con documentos o votaciones publicadas. La cobertura es la parte de las acreditadas con asistencia leída. Pulsa el título de una columna para ordenar por ella; el nombre completo de cada comisión está en su página.</p>
       ${frescura(dc)}
-      <div class="tabla"><table class="ordenable"><thead><tr>${[['Comisión', 0], ['Celebradas acreditadas', 1, 1], ['Estado desconocido', 2, 1], ['Con asistencia leída', 3, 1], ['Asistencia de titulares', 4, 1], ['Sin acta ni votaciones', 5, 1], ['Lista conciliada con el total', 6, 1], ['Lista sin total oficial', 7, 1], ['Lista incompleta o en discrepancia', 8, 1], ['Solo resultado', 9, 1], ['Elegibles para el análisis', 10, 1]].map(([t, k, num]) => `<th class="${num ? 'n' : ''}"${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${num ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>`;
+      <div class="botones"><button type="button" aria-pressed="false" data-ver-det>Ver el desglose de sesiones y votaciones</button></div>
+      <div class="tabla"><table class="ordenable tabla-comisiones"><thead><tr>${[['Comisión', 0], ['Celebradas acreditadas', 1, 1], ['Con asistencia leída', 2, 1], ['Asistencia de titulares', 3, 1], ['Votaciones', 4, 1], ['Elegibles para el análisis', 5, 1], ['Estado desconocido', 6, 1, 1], ['Sin acta ni votaciones', 7, 1, 1], ['Lista conciliada con el total', 8, 1, 1], ['Lista sin total oficial', 9, 1, 1], ['Lista incompleta, en conflicto o pendiente', 10, 1, 1], ['Solo resultado', 11, 1, 1]].map(([t, k, num, det]) => `<th class="${num ? 'n' : ''}${det ? ' det' : ''}"${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${num ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>`;
   }
 
   // Votaciones de comisión con lo que el resto del dashboard espera de un evento.
@@ -409,7 +435,7 @@
       app.querySelectorAll('[data-hemi]').forEach((h) => { h.hidden = h.dataset.hemi !== b.dataset.cmodo; });
     })));
     return `${cab}
-      <p class="meta">${fecha(e.fecha)} · ${e.info ? '<span class="etq">elegible para el análisis</span>' : e.desglose === 'completo' ? '<span class="etq">sin posiciones distintas</span>' : ''} ${etqDesglose(e)} · Fuentes: ${fuente}</p>
+      <p class="meta">${fecha(e.fecha)} · ${e.info ? '<span class="etq">elegible para el análisis</span>' : e.desglose === 'completo' && !e.identidad ? '<span class="etq">sin posiciones distintas</span>' : ''} ${etqDesglose(e)} · Fuentes: ${fuente}</p>
       ${e.desglose === 'parcial' ? '<p class="meta">Desglose nominal incompleto: hay un resultado oficial y faltan nombres. Los nombres que se muestran constan en la fuente; los votos sin atribuir no se reparten. No entra en la similitud ni en las coordenadas.</p>' : ''}
       ${e.desglose === 'discrepancia' ? '<p class="meta">Discrepancia entre fuentes: dos documentos oficiales dan cifras incompatibles. Se muestran los dos recuentos con su fuente; la atribución no se da por confirmada y no entra en la similitud, las coordenadas ni las métricas individuales.</p>' : ''}
       ${e.nota ? `<p class="meta">${esc(e.nota)}</p>` : ''}
@@ -423,7 +449,7 @@
     if (!vots.length) return { analisis: '', lista: `${titulo('h2', 'Votaciones', AYUDA_VOT_COMISION)}<p class="meta">Todavía no hay votaciones documentadas de esta comisión.</p>` };
     const info = vots.filter((e) => e.info), nomin = vots.filter((e) => e.modo !== 'agregado');
     const nd = (k) => vots.filter((e) => e.desglose === k).length;
-    const lista = vots.slice().reverse().map((e) => `<li>${e.desglose === 'completo' && !e.info ? '<span class="etq">unánime</span>' : ''}${etqDesglose(e)}<a href="#/${c}/comisiones/${com.id}/v/${e.id}">${esc(corto(e.asunto || 'Votación', 200))}</a><br><span class="meta">${fecha(e.fecha)} · ${recuentoCom(e)}</span></li>`).join('');
+    const lista = vots.slice().reverse().map((e) => `<li>${e.desglose === 'completo' && !e.info && !e.identidad ? '<span class="etq">unánime</span>' : ''}${etqDesglose(e)}<a href="#/${c}/comisiones/${com.id}/v/${e.id}">${esc(corto(e.asunto || 'Votación', 200))}</a><br><span class="meta">${fecha(e.fecha)} · ${recuentoCom(e)}</span></li>`).join('');
     let mapa = '';
     const w = com.alianzas;
     if (w) {
@@ -452,9 +478,32 @@
     return {
       analisis: `${titulo('h2', 'Análisis exploratorio', `<p>Similitudes y coordenadas calculadas solo con las votaciones elegibles (${info.length} en esta comisión): listas conciliadas con el total oficial y con más de una posición. Son exploratorias: con pocas votaciones describen esas votaciones, no la conducta habitual de los miembros.</p>`)}<p class="meta">${info.length} votacion${info.length === 1 ? '' : 'es'} elegible${info.length === 1 ? '' : 's'} de ${vots.length}. Umbral de similitud: ${MIN_PAR} votaciones compartidas; coordenadas: ${minVot} votaciones elegibles.</p>${sim}${mapa}`,
       lista: `${titulo('h2', `Votaciones (${vots.length})`, AYUDA_VOT_COMISION)}
-      <p class="meta">${vots.length} votaciones documentadas: ${[[nd('completo'), 'con lista conciliada con el total oficial'], [nd('sin_total'), 'con lista sin total oficial'], [nd('parcial'), 'con lista incompleta'], [nd('discrepancia'), 'con discrepancia entre fuentes'], [nd('sin_desglose'), 'solo con el resultado']].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(', ')}. ${info.length} elegible${info.length === 1 ? '' : 's'} para el análisis (lista conciliada y más de una posición). ${vots.filter((e) => e.resultado).length} con resultado declarado por la fuente.</p>
-      <ul class="lista">${lista}</ul>`,
+      <p class="meta">${vots.length} votaciones publicadas: ${[[nd('completo'), 'con lista conciliada con el total oficial'], [nd('sin_total'), 'con lista sin total oficial'], [nd('parcial'), 'con lista incompleta'], [nd('discrepancia'), 'con discrepancia entre fuentes'], [nd('conflicto'), 'con conflictos de identidad en la lista'], [nd('pendiente'), 'con nombres pendientes de extracción'], [nd('sin_desglose'), 'solo con el resultado']].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join(', ')}. ${info.length} elegible${info.length === 1 ? '' : 's'} para el análisis (lista conciliada, identidad segura y más de una posición). ${vots.filter((e) => e.resultado).length} con resultado declarado por la fuente.</p>
+      ${(() => { const r = resumenIdentidad(vots, com.sin_asignar || []); return r ? `<p class="meta">${r}</p>` : ''; })()}
+      <ul class="lista">${lista}</ul>${pasajesSinAsignar(com.sin_asignar || [])}`,
     };
+  }
+
+  // Tres situaciones distintas, que no se mezclan: una votación identificada cuya lista nominal se repite con otra
+  // lista (existe; no se sabe cuál lista es la correcta), un registro que representa a un grupo ambiguo de pasajes
+  // del acta (no se sabe si es una votación o varias) y pasajes del acta sin asignar (no se publican ni se cuentan).
+  function resumenIdentidad(vots, sinAsignar) {
+    const n = (k) => vots.filter((e) => e.identidad === k).length;
+    const disc = n('discrepante'), grupo = n('grupo'), inc = n('incierta');
+    if (!disc && !grupo && !inc && !sinAsignar.length) return '';
+    const partes = [];
+    if (disc) partes.push(`${disc} ${disc === 1 ? 'votación identificada' : 'votaciones identificadas'} con listas discrepantes: la votación existe, pero la fuente la repite con otra lista nominal y no se sabe cuál es la correcta`);
+    if (grupo) partes.push(`${grupo} ${grupo === 1 ? 'registro representa' : 'registros representan'} a un grupo ambiguo de pasajes del acta con los mismos votantes: no está confirmado si cada grupo es una votación o varias`);
+    if (inc) partes.push(`${inc} de correspondencia no única con una votación revisada`);
+    if (sinAsignar.length) partes.push(`${sinAsignar.length} ${sinAsignar.length === 1 ? 'pasaje' : 'pasajes'} del acta sin asignar (abajo): coinciden en votantes con acuerdos de la página y no se publican ni se cuentan`);
+    return `Identidad: ${partes.join('; ')}. Ninguno de esos casos entra en el análisis.`;
+  }
+
+  function pasajesSinAsignar(xs) {
+    if (!xs.length) return '';
+    return `<details class="sin-asignar"><summary>${xs.length} ${xs.length === 1 ? 'pasaje' : 'pasajes'} del acta sin asignar (no se cuentan)</summary>
+      <p class="meta">Pasajes de actas cuyos votantes coinciden con uno o más acuerdos de la página de la comisión. Lo más probable es que describan esas mismas votaciones, pero coincidir en votantes no prueba a cuál corresponde cada uno, así que no se cuentan aparte ni se asignan.</p>
+      <ul class="lista">${xs.map((x) => `<li>${esc(corto(x.asunto, 200))}<br><span class="meta">${fecha(x.fecha)} · ${esc(x.detalle)}${/^https?:/.test(x.url) ? ` · <a href="${esc(x.url)}">acta</a>` : ''}</span></li>`).join('')}</ul></details>`;
   }
 
   function comision(c, d, com, modo, minVot, dc) {
@@ -516,10 +565,11 @@
       <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a></p>
       <p class="meta"><b>Asistencia de titulares: ${pct(a.pres, a.tit)}</b> (${a.pres} de ${a.tit} registros) · cobertura: ${coberturaTxt(a)}${a.excluidas ? `; ${a.excluidas === 1 ? 'la otra no tiene' : `las otras ${a.excluidas} no tienen`} evidencia de asistencia y queda${a.excluidas === 1 ? '' : 'n'} fuera` : ''}. Las licencias y las inasistencias justificadas no son incumplimientos: cuentan como no presentes porque el indicador mide presencia.</p>
       ${dc ? frescura(dc) : ''}
-      ${hemi ? `${titulo('h2', `Composición (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}${hemi}` : ''}
-      ${titulo('h2', `Asistencia de los miembros (${tit.length})`, AYUDA_REGISTRO)}
+      ${hemi ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}
+      <p class="meta">Base: ${(com.hojas || []).length} hojas de asistencia leídas, del ${fecha(com.hojas[0])} al ${fecha(com.hojas[com.hojas.length - 1])}. Es la composición que consta en esos documentos, no la nómina acreditada por la cámara: las altas y bajas solo se afirman con un acta u oficio.</p>${hemi}` : ''}
+      ${titulo('h2', tit.length ? `Asistencia de los miembros (${tit.length})` : 'Asistencia de los miembros', AYUDA_REGISTRO)}
       ${tit.length ? `<p class="meta">Titulares vigentes según las hojas (la más reciente leída: ${(com.hojas || []).length ? fecha(com.hojas[com.hojas.length - 1]) : '—'}). Asistencia sobre las sesiones con hoja leída en que figuran como titulares: quien se incorporó después o falta en algún documento tiene un denominador menor. Pulsa el título de una columna para ordenar.</p>
-      <div class="tabla"><table class="ordenable"><thead><tr>${[['Nombre', 0], ['Bancada', 1], ['Cargo', 2], ['Registro como titular', 3], ['Asistencia', 4, 1], ['Licencias', 5, 1], ['Inas. justificadas', 6, 1], ['Inas. injustificadas', 7, 1]].map(([t, k, num]) => `<th class="${num ? 'n' : ''}"${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${num ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>` : '<p>Todavía no hay hojas de asistencia legibles de esta comisión.</p>'}
+      <div class="tabla"><table class="ordenable"><thead><tr>${[['Nombre', 0], ['Bancada', 1], ['Cargo', 2], ['Registro como titular', 3], ['Asistencia', 4, 1], ['Licencias', 5, 1], ['Inas. justificadas', 6, 1], ['Inas. injustificadas', 7, 1]].map(([t, k, num]) => `<th class="${num ? 'n' : ''}"${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${num ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>` : (com.hojas || []).length ? '<p class="meta">Sin registros de asistencia disponibles para los titulares actuales: las hojas leídas no permiten confirmar quiénes integran hoy la comisión. Esto no significa que no tenga miembros.</p>' : `<p class="meta">Sin registros de asistencia disponibles: la comisión no ha publicado hojas de asistencia legibles${com.votaciones?.length ? ` (sí ${com.votaciones.length} votaciones)` : ''}. Esto no significa que no tenga miembros ni que no asistieran.</p>`}
       ${otros.length ? `${titulo('h3', `Titulares sin registro en las hojas completas más recientes (${otros.length})`, '<p>Figuraron como titulares en alguna hoja, pero no en las hojas completas posteriores (o figuran ahora como suplentes). Solo se afirma una baja si hay un documento que la acredite; si no, se dice únicamente que no figuran. Su asistencia se cuenta solo en las sesiones en que figuraron como titulares.</p>' + AYUDA_REGISTRO)}
       <div class="tabla"><table><thead><tr><th>Nombre</th><th>Bancada</th><th>Registro como titular</th><th class="n">Asistencia en ese registro</th><th>Situación documentada</th></tr></thead><tbody>${otros.map((m) => { const p = persona(m.id); return `<tr><td><a href="#/${c}/p/${m.id}">${esc(p.nombre)}</a></td><td><span class="punto" style="background:${d.color[p.bancada] || '#ccc'}"></span> ${esc(p.bancada)}</td><td>${registro(m, false)}${omis(m)}</td><td class="n">${pct(m.A, m.n)} <span class="meta">(${m.A} de ${m.n})</span></td><td>${situacion(m)}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
       ${supl.length ? `<p><b>Suplentes que asistieron</b>: ${supl.map((m) => `<a href="#/${c}/p/${m.id}">${esc(persona(m.id).nombre)}</a> (${m.supl})`).join(', ')}.</p>` : ''}
@@ -1117,9 +1167,10 @@
 
   function coincidencias(d, vots, minVotos = 3, minPar = 0) {
     const siglas = d.siglas.map((s) => s.sigla);
-    const par = {}, coh = {}, nvot = {};
+    const par = {}, coh = {}, nvot = {}, miembros = {};
     for (const e of vots) {
       const M = mayorias(d, e);
+      for (let i = 0; i < e.v.length; i++) if ('SNA'.includes(e.v[i]) && d.sigla(e, i)) (miembros[d.sigla(e, i)] = miembros[d.sigla(e, i)] || new Set()).add(i);
       for (const a of siglas) {
         if (!M[a]) continue;
         nvot[a] = (nvot[a] || 0) + 1;
@@ -1141,7 +1192,8 @@
       if (minPar && t < minPar) return insuficiente(c, t);
       const x = t ? c / t : 0;
       return `<td class="n celda" style="background:${tono(x)};color:${x > 0.55 ? '#fff' : 'var(--tinta)'}" title="${a} y ${b} votaron igual (mayoría de cada bancada) en ${c} de ${t} votaciones">${t ? pctN(x) : '—'}</td>`;
-    }).join('')}${(() => { const x = coh[a][0] / coh[a][1]; if (minPar && nvot[a] < minPar) return `<td class="cohesion insuf" title="Evidencia insuficiente: ${coh[a][0]} de ${coh[a][1]} votos en ${nvot[a]} votaciones (hacen falta ${minPar} votaciones)"><small>${coh[a][0]} de ${coh[a][1]} votos</small></td>`; return `<td class="cohesion" title="${nombre(a)}: ${coh[a][0]} de ${coh[a][1]} votos con la mayoría de su bancada"><div class="coh-in"><div class="barra"><i style="width:${(x * 100).toFixed(1)}%;background:${d.color[a]}"></i></div><b>${pctN(x)}</b></div></td>`; })()}</tr>`).join('');
+    }).join('')}${(() => { const x = coh[a][0] / coh[a][1]; if (minPar && nvot[a] < minPar) return `<td class="cohesion insuf" title="Evidencia insuficiente: ${coh[a][0]} de ${coh[a][1]} votos en ${nvot[a]} votaciones (hacen falta ${minPar} votaciones)"><small>${coh[a][0]} de ${coh[a][1]} votos</small></td>`; const nm = miembros[a].size, uno = nm === 1;
+      return `<td class="cohesion" title="${nombre(a)}: ${coh[a][0]} de ${coh[a][1]} votos con la mayoría de su bancada, de ${nm} miembro${uno ? '' : 's'}"><div class="coh-in"><div class="barra"><i style="width:${(x * 100).toFixed(1)}%;background:${d.color[a]}"></i></div><b>${uno ? '<span class="meta">1 miembro</span>' : pctN(x)}</b></div>${uno ? '' : `<small class="meta">${nm} miembros</small>`}</td>`; })()}</tr>`).join('');
     return { matriz: `<div class="tabla"><table class="matriz"><thead><tr><th></th>${activas.map((s) => `<th class="n" title="${nombre(s)}">${s}</th>`).join('')}<th class="cohesion">Cohesión interna</th></tr></thead><tbody>${celdas}</tbody></table></div>`, par, coh, activas };
   }
 

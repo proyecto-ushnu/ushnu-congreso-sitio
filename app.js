@@ -10,9 +10,13 @@
     m: ['Licencia por Mesa Directiva', '#4fc3f7'], '-': ['Sin dato', '#ffffff'], '?': ['Código desconocido', '#000000'],
   };
   const LICENCIA = 'eolvgcmu';
+  // Llamados que cuentan para los indicadores de asistencia: no los de la Junta Preparatoria ni la instalación.
+  const ordinaria = (e) => e.tipo === 'asistencia' && !e.clase;
+  const CLASE = { junta_preparatoria: 'Junta Preparatoria', instalacion: 'sesión de instalación' };
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre'];
   const cache = {};
   let proyectos = {};
+  let mociones = {};
   const app = document.getElementById('app');
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,11 +27,15 @@
 
   async function cargar(c) {
     if (cache[c]) return cache[c];
-    const [d, p] = await Promise.all([
+    const [d, p, mo] = await Promise.all([
       fetch(`datos/${c}.json`, { cache: 'no-cache' }).then((r) => r.json()),
       Object.keys(proyectos).length ? proyectos : fetch('datos/proyectos.json', { cache: 'no-cache' }).then((r) => r.json()),
+      // Sin mociones.json (datos anteriores a las mociones) el sitio sigue funcionando sin ellas.
+      Object.keys(mociones).length ? mociones : fetch('datos/mociones.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
     ]);
     proyectos = p;
+    mociones = mo;
+    d.eventos.forEach((e) => { e.mociones = e.mociones || []; });
     d.c = c;
     d.color = Object.fromEntries(d.siglas.map((s) => [s.sigla, s.color]));  // color oficial de cada bancada
     d.sigla = (e, i) => (e.b[i] === '-' ? '' : d.siglas[e.b.charCodeAt(i) - 65].sigla);
@@ -49,6 +57,7 @@
         if (!t || t.sigla !== s) m.tramos.push({ sigla: s, desde: e.fecha, hasta: e.fecha });
         else t.hasta = e.fecha;
         if (e.tipo === 'asistencia') {
+          if (e.clase) continue;
           m.asis.n++;
           if (v === 'p' || v === 'P') m.asis.p++; else if (v === 'a') m.asis.a++; else m.asis.l++;
         } else {
@@ -82,6 +91,35 @@
     const t = si > no ? 'Aprobada' : si < no ? 'Rechazada' : 'Empate';
     return `<b class="desenlace ${si > no ? 'si' : si < no ? 'no' : ''}">${t}</b>${CALIFICADA.test(e.asunto || '') ? ' <span class="meta">(puede requerir mayoría calificada)</span>' : ''}`;
   }
+  // Tres capas: el registro original del reporte, las constancias nominales (actas y reporte) y el consolidado.
+  const CRITERIO = {
+    sentido_no_explicito: 'el acta no dice el sentido del voto', sin_fila_en_el_registro: 'no figura en el registro',
+    contradice_voto_registrado_sin_cambio_explicito: 'contradice un voto ya registrado sin decir que lo cambia',
+    identidad_no_resuelta: 'no se identifica a la persona', evento_ambiguo: 'no se sabe a qué votación se refiere',
+    evento_no_encontrado: 'no se encuentra la votación', evento_por_revisar: 'el registro de esta votación está por revisar',
+    fuentes_contradictorias: 'las fuentes no coinciden', sin_llamado: 'no se encuentra el llamado',
+  };
+  function totalesTexto(n, vot) {
+    return vot ? `Sí ${n.S || 0} · No ${n.N || 0} · Abst. ${n.A || 0} · Sin resp. ${n.R || 0}` : `Presentes ${(n.p || 0) + (n.P || 0)} · Ausentes ${n.a || 0}`;
+  }
+  function constancias(d, e) {
+    if (!e.const && !e.cpend) return '';
+    const vot = e.tipo === 'votacion';
+    const orig = e.v.split('');
+    for (const [i, de] of e.const || []) orig[i] = de;
+    const n0 = {}; for (const v of orig) n0[v] = (n0[v] || 0) + 1;
+    const imp = e.totales || {};
+    const impreso = vot ? `Sí ${imp.si ?? '–'} · No ${imp.no ?? '–'} · Abst. ${imp.abstencion ?? '–'}` : `Presentes ${imp.presente ?? '–'} · Ausentes ${imp.ausente ?? '–'}`;
+    const fila = ([i, de, f]) => `<tr><td><a href="#/${d.c}/p/${d.parlamentarios[i].id}">${esc(d.parlamentarios[i].nombre)}</a></td><td>${VOTO[de][0]}</td><td>${VOTO[e.v[i]][0]}</td><td>${esc(f)}</td></tr>`;
+    const nombre = (i, n) => (i >= 0 ? esc(d.parlamentarios[i].nombre) : esc(n || 'sin nombre'));
+    const pend = (e.cpend || []).map(([i, n, a, k]) => `<li>${nombre(i, n)}: ${esc(({ si: 'a favor', no: 'en contra', abstencion: 'abstención', presente: 'presente' })[a] || a || 'sin sentido')} · ${esc(CRITERIO[k] || k.replaceAll('_', ' '))}</li>`).join('');
+    return `<h2>Constancias</h2>
+      <p class="meta">La Presidencia dejó constancia ${vot ? 'del voto' : 'de la asistencia'} de estas personas (en el acta o al pie del reporte). El registro original no cambia; el resultado consolidado las incorpora una sola vez y se usa en los indicadores. Los totales impresos se conservan tal cual.</p>
+      <div class="tabla"><table><tbody><tr><th>Totales impresos</th><td>${impreso}</td></tr><tr><th>Registro original</th><td>${totalesTexto(n0, vot)}</td></tr><tr><th>Consolidado</th><td>${totalesTexto(cuenta(e), vot)}</td></tr></tbody></table></div>
+      ${e.const ? `<div class="tabla"><table><thead><tr><th>Nombre</th><th>Registro original</th><th>Consolidado</th><th>Fuente</th></tr></thead><tbody>${e.const.map(fila).join('')}</tbody></table></div>` : ''}
+      ${pend ? `<p class="meta">Pendientes de revisión (no se aplican):</p><ul class="lista">${pend}</ul>` : ''}`;
+  }
+
   function resultado(e) {
     const n = cuenta(e);
     return e.tipo === 'votacion'
@@ -109,8 +147,16 @@
     return { out, radio: Math.min(((1 - r0) / (filas - 1)) * 0.42, entreVecinos * 0.45) };
   }
 
+  // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha (propuesta de Andre Carrillo,
+  // proyecto-ushnu/ushnu-congreso-datos#1). No reordena `d.siglas`: ese array indexa los códigos de las actas.
+  // Una bancada que no esté en la lista va al final, en el orden de siempre.
+  const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
+
   function hemiciclo(d, e, modo, rotulo) {
-    const orden = d.siglas.map((s) => s.sigla);
+    const orden = [
+      ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
+      ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
+    ];
     const prio = 'SNARPp' + LICENCIA + 'a-?';
     const gente = d.parlamentarios.map((m, i) => ({ m, i, s: d.sigla(e, i), v: e.v[i] }))
       .filter((g) => g.v !== '-')
@@ -158,7 +204,7 @@
       return `<tr><td><a href="#/${c}/sesion/${f}">${fecha(f)}</a></td><td class="n">${es.length - nv}</td><td class="n">${nv}</td><td>${[...new Set(es.map((e) => e.version))].join(', ')}</td></tr>`;
     }).join('');
     return `<h1>${CAMARAS[c]}: sesiones del Pleno</h1>
-      <div class="filtros"><input type="search" id="buscar" placeholder="Buscar una votación por su asunto o por proyecto (p. ej. «26» o «impuesto»)" aria-label="Buscar votaciones"></div>
+      <div class="filtros"><input type="search" id="buscar" placeholder="Buscar una votación por su asunto, proyecto o moción (p. ej. «26» o «impuesto»)" aria-label="Buscar votaciones"></div>
       <div id="hallados"></div>
       <div class="tabla"><table><thead><tr><th>Fecha</th><th class="n">Asistencias</th><th class="n">Votaciones</th><th>Versión del acta</th></tr></thead><tbody>${filas}</tbody></table></div>`;
   }
@@ -170,7 +216,8 @@
       const d = cache[c], q = norm(campo.value.trim());
       const caja = document.getElementById('hallados');
       if (q.length < 2) { caja.innerHTML = ''; return; }
-      const hall = d.votaciones.filter((e) => norm(e.asunto + ' ' + e.proyectos.map((p) => p + ' ' + (proyectos[p]?.titulo || '')).join(' ')).includes(q)).reverse();
+      const hall = d.votaciones.filter((e) => norm(e.asunto + ' ' + e.proyectos.map((p) => p + ' ' + (proyectos[p]?.titulo || '')).join(' ')
+        + ' ' + e.mociones.map((m) => m + ' ' + (mociones[m]?.sumilla || '')).join(' ')).includes(q)).reverse();
       caja.innerHTML = `<h2>${hall.length} votaciones</h2><ul class="lista">${hall.slice(0, 50).map((e) => `<li><a href="#/${c}/v/${e.id}">${esc(corto(e.asunto, 200))}</a><br><span class="meta">${fecha(e.fecha)}, ${e.hora} · ${resultado(e)}</span></li>`).join('')}</ul>`;
     });
   }
@@ -183,7 +230,7 @@
     const docs = [...new Map(es.map((e) => [e.url, e])).values()];
     return `<p class="meta"><a href="#/${c}">${CAMARAS[c]}</a></p><h1>Sesión del ${fecha(f)}</h1>
       <p class="meta">Documentos: ${docs.map((e) => `<a href="${esc(e.url)}">${esc(e.url.split('/').pop())}</a> (${e.version})`).join(' · ')}</p>
-      <ul class="lista">${es.map((e) => `<li><span class="etq">${e.hora}</span><span class="etq">${e.tipo === 'votacion' ? 'Votación' : 'Asistencia'}</span>${e.estado !== 'ok' ? '<span class="etq aviso">por revisar</span>' : ''}
+      <ul class="lista">${es.map((e) => `<li><span class="etq">${e.hora}</span><span class="etq">${e.tipo === 'votacion' ? 'Votación' : 'Asistencia'}</span>${e.estado === 'revisar' ? '<span class="etq aviso">por revisar</span>' : ''}${e.clase ? `<span class="etq">${CLASE[e.clase] || e.clase}</span>` : ''}
         <a href="#/${c}/v/${e.id}">${esc(e.tipo === 'votacion' ? corto(e.asunto || 'Votación', 220) : 'Llamado de asistencia')}</a><br><span class="meta">${resultado(e)}</span></li>`).join('')}</ul>`;
   }
 
@@ -209,6 +256,207 @@
       <details><summary><h2 style="display:inline">${vot ? 'Votación nominal' : 'Lista de asistencia'}</h2></summary><div class="tabla"><table><thead><tr><th>Nombre</th><th>Bancada</th><th>${vot ? 'Voto' : 'Asistencia'}</th></tr></thead><tbody>${nominal}</tbody></table></div></details>`;
   }
 
+  // ---------- Mociones de orden del día (portal de mociones) ----------
+  const PORTAL_MOCIONES = 'https://wb2server.congreso.gob.pe/smociones-portal/';
+  function firmantesMocion(c, m) {
+    const fs = m.firmantes, ad = m.adherentes || 0;
+    return fs.map(([n, slug, rol]) => `${slug ? `<a href="#/${c}/p/${esc(slug)}">${esc(n)}</a>` : esc(n)}${rol === 'coautor' ? ' (coautor)' : ''}`).join(' · ')
+      + (ad ? ` y ${ad} ${ad === 1 ? 'adherente' : 'adherentes'}` : '');
+  }
+  const COMO = {
+    numero: 'el asunto de la votación cita la moción',
+    hora: 'el asunto no la cita; se enlaza porque la hora de un resultado registrado en el portal coincide con esta votación y con ninguna otra',
+  };
+  function mocionesVotacion(c, e) {
+    const ms = e.mociones.filter((id) => mociones[id]);
+    if (!ms.length) return '';
+    const items = ms.map((id) => {
+      const m = mociones[id];
+      const v = m.votaciones.find((x) => x[0] === e.id) || [];
+      const [fp, hp] = (v[4] || '').split(' ');
+      const dif = v[3] === 0 ? 'en el mismo minuto que el acta' : `${Math.abs(v[3]) >= 120 ? `${Math.floor(Math.abs(v[3]) / 60)} h ${Math.abs(v[3]) % 60} min` : `${Math.abs(v[3])} min`} ${v[3] > 0 ? 'después' : 'antes'} de la hora del acta (${e.hora})`;
+      const seg = v[2] ? ` Según el portal, «${esc(v[2])}» a las ${hp}${fp !== e.fecha ? ` del ${fecha(fp)}` : ''}: ${dif}.${v[5] ? ' <span class="etq aviso">problemático: más de 12 horas de diferencia</span>' : ''}` : '';
+      return `<li><b><a href="${esc(m.url)}">Moción ${m.numero}</a></b>: ${esc(corto(m.sumilla, 320))}<br>
+        <span class="meta">${esc(m.tipo)} · presentada el ${fecha(m.fecha)}${m.firmantes.length ? `. Autores: ${firmantesMocion(c, m)}` : ''} · Estado en el portal: ${esc(m.estado)}</span><br>
+        <span class="meta">Enlace: ${COMO[v[1]] || ''}.${seg}</span></li>`;
+    }).join('');
+    return `<h2>Mociones de orden del día</h2><ul class="lista">${items}</ul><p class="meta"><a href="#/${c}/mociones">Todas las mociones de la cámara</a></p>`;
+  }
+
+  async function listaMociones(c) {
+    await cargar(c);
+    const ms = Object.entries(mociones).filter(([, m]) => m.camara === c).sort((a, b) => b[1].numero - a[1].numero);
+    const con = ms.filter(([, m]) => m.votaciones.length).length;
+    const filas = ms.map(([id, m]) => {
+      const vs = m.votaciones.map(([ev]) => cache[c].porId[ev]).filter(Boolean);
+      return `<tr><td class="n"><a href="${esc(m.url)}">${m.numero}</a></td><td>${fecha(m.fecha)}</td><td>${esc(corto(m.sumilla, 220))}<br><span class="meta">${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}</span></td><td>${esc(m.estado)}</td>
+        <td>${vs.length ? vs.map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') : '<span class="meta">—</span>'}</td></tr>`;
+    }).join('');
+    return `<h1>${CAMARAS[c]}: mociones de orden del día</h1>
+      <p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso, sin las de saludo (que no pasan por el Pleno). ${ms.length} mociones; ${con} con al menos una votación del Pleno enlazada.</p>
+      <h2>Estadísticas</h2>${estadisticas(cache[c], 'mociones')}
+      <h2>Mociones que pueden pasar por el Pleno</h2>
+      <p class="meta">Una votación se enlaza con una moción cuando su asunto cita el número de la moción, o cuando el portal registró un resultado de la moción («admitida a debate», «aprobada»…) a la hora de una sola votación de esa sesión. Lo que no cumple eso no se enlaza. Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>
+      <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentada</th><th>Sumilla</th><th>Estado en el portal</th><th>Votaciones</th></tr></thead><tbody>${filas}</tbody></table></div>`;
+  }
+
+  // ---------- Proyectos de ley (SPLEY), todos los de la cámara ----------
+  const SPLEY = { senado: 'https://wb2server.congreso.gob.pe/spley-portal/#/senado/expediente/consulta', diputados: 'https://wb2server.congreso.gob.pe/spley-portal/#/diputados/expediente/consulta' };
+  const listas = {};
+  async function listaProyectos(c) {
+    const d = await cargar(c);
+    const L = listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
+    const estados = [...new Set(L.proyectos.map((p) => p[3]))].sort((a, b) => a.localeCompare(b, 'es'));
+    despues.push(() => {
+      const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), caja = document.getElementById('proy-lista');
+      const pintar = () => {
+        const t = norm(q.value.trim()), e = est.value;
+        const hall = L.proyectos.filter((p) => (!e || p[3] === e) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
+        caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos${hall.length > 100 ? ' · se muestran los 100 más recientes' : ''}</p>
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.slice(0, 100).map((p) => `<tr><td class="n">${p[1]}</td><td>${fecha(p[2])}</td><td>${esc(corto(p[5], 260))}<br><span class="meta">${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+      };
+      q.addEventListener('input', pintar); est.addEventListener('change', pintar); pintar();
+    });
+    return `<h1>${CAMARAS[c]}: proyectos de ley</h1>
+      <p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a> (lectura del ${leido(L.actualizado)}). Las votaciones son las del Pleno cuyo asunto cita el número del proyecto. Para el expediente completo, abre el proyecto en el SPLEY.</p>
+      <h2>Estadísticas</h2>${estadisticas(d, 'proyectos')}
+      <h2>Lista</h2>
+      <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">
+        <select id="proy-est" aria-label="Estado en SPLEY"><option value="">Todos los estados</option>${estados.map((e) => `<option>${esc(e)}</option>`).join('')}</select></div>
+      <div id="proy-lista"></div>`;
+  }
+
+  // «Análisis»: mociones y proyectos por tipo, estado y proponente (barras horizontales).
+  function barrasConteo(filas, total, color = 'var(--azul)', max = 12) {
+    const top = filas.slice(0, max), resto = filas.slice(max).reduce((a, [, n]) => a + n, 0);
+    if (resto) top.push([`Otros (${filas.length - max})`, resto]);
+    return `<div class="barras">${top.map(([k, n]) => `<div class="fila-barra"><span>${esc(k)}</span><div class="barra ancha" title="${n} de ${total}"><i style="width:${(100 * n / total).toFixed(1)}%;background:${color}"></i></div><b>${n}</b></div>`).join('')}</div>`;
+  }
+  // Estadísticas de mociones o proyectos: agrupar por una variable y, si se quiere, desglosar cada barra por la
+  // clase o la etapa (barras apiladas), en cifras o en porcentaje de la barra.
+  // d.iniciativas[clase].filas: [tipo, estado, (proponente,) autores como índices de d.parlamentarios].
+  const AGRUPAR = [['clase', 'Clase'], ['tipo', 'Tipo'], ['etapa', 'Etapa'], ['estado', 'Estado'], ['bancada', 'Bancada proponente'], ['parl', 'Parlamentario proponente']];
+  const DESGLOSAR = [['', 'Nada'], ['clase', 'Clase'], ['etapa', 'Etapa']];
+  const PALETA = ['#1f2a68', '#d9a514', '#2e7d32', '#c62828', '#7a8cc8', '#9e9e9e', '#5d4037'];
+  let nEst = 0;
+  function estadisticas(d, clase) {
+    const x = d.iniciativas?.[clase];
+    if (!x || !x.filas.length) return '';
+    const id = `est-${clase}-${++nEst}`, moc = clase === 'mociones';
+    const saludo = new Set(x.tipos.map((t, k) => (/saludo/i.test(t) ? k : -1)).filter((k) => k >= 0));
+    const val = {
+      tipo: (f) => x.tipos[f[0]], clase: (f) => x.clases[x.clase_tipo[f[0]]],
+      estado: (f) => x.estados[f[1]], etapa: (f) => x.etapas[x.etapa_estado[f[1]]],
+    };
+    const orden = { clase: x.clases, etapa: x.etapas };
+    const estado = { agr: 'clase', des: '', pct: false, ord: '' };
+    const MINIMO = 5;  // para ordenar por porcentaje: con menos iniciativas, un 100 % no dice nada
+    // Claves de agrupación de una fila: una (tipo, estado, bancada…) o varias (cada autor).
+    const claves = (f, color, enlace) => {
+      const autores = f[f.length - 1];
+      if (val[estado.agr]) return [val[estado.agr](f)];
+      if (estado.agr === 'bancada') {
+        const bs = [...new Set(autores.map((i) => d.parlamentarios[i].bancada).filter(Boolean))];
+        const k = bs.length === 1 ? nombreSigla(d, bs[0]) : bs.length > 1 ? 'Varias bancadas'
+          : moc ? 'Sin autor identificado' : `Sin autor parlamentario: ${x.proponentes[f[2]]}`;
+        if (bs.length === 1) color[k] = d.color[bs[0]];
+        return [k];
+      }
+      return autores.map((i) => {
+        const m = d.parlamentarios[i];
+        color[m.nombre] = d.color[m.bancada]; enlace[m.nombre] = `#/${d.c}/p/${m.id}`;
+        return m.nombre;
+      });
+    };
+    despues.push(() => {
+      const caja = document.getElementById(id);
+      if (!caja) return;
+      const pintar = () => {
+        const sin = moc && caja.querySelector('[data-sin-saludo]').checked;
+        const filas = x.filas.filter((f) => !(sin && saludo.has(f[0])));
+        const des = estado.des && estado.des !== estado.agr ? estado.des : '';
+        const cats = des ? orden[des] : [''];
+        const grupos = new Map(), color = {}, enlace = {};
+        for (const f of filas) {
+          const sub = des ? val[des](f) : '';
+          for (const k of claves(f, color, enlace)) {
+            if (!grupos.has(k)) grupos.set(k, {});
+            const g = grupos.get(k); g[sub] = (g[sub] || 0) + 1;
+          }
+        }
+        const tot = (g) => Object.values(g).reduce((a, b) => a + b, 0);
+        let lista = [...grupos.entries()].map(([k, g]) => [k, g, tot(g)]);
+        const fijo = orden[estado.agr];
+        // Criterios de orden: los de siempre y, con desglose, cantidad y porcentaje de cada categoría.
+        const criterios = [...(fijo ? [['propio', 'Orden de la clasificación']] : []), ['total', 'Total, de mayor a menor'],
+          ['total-asc', 'Total, de menor a mayor'], ['nombre', 'Nombre (A–Z)'],
+          ...cats.filter(Boolean).flatMap((c, i) => [[`n:${i}`, `Cantidad de «${c.toLowerCase()}»`], [`p:${i}`, `Porcentaje de «${c.toLowerCase()}»`]])];
+        if (!criterios.some(([k]) => k === estado.ord)) estado.ord = fijo ? 'propio' : 'total';
+        const sel = caja.querySelector('[data-ord]');
+        sel.innerHTML = criterios.map(([k, t]) => `<option value="${k}"${k === estado.ord ? ' selected' : ''}>${esc(t)}</option>`).join('');
+        const [modo, ci] = estado.ord.split(':'), cat = ci !== undefined ? cats[+ci] : '';
+        const nombre = (a, b) => a[0].localeCompare(b[0], 'es');
+        const porTotal = (a, b) => b[2] - a[2] || nombre(a, b);
+        const cuota = (r) => (r[1][cat] || 0) / r[2];
+        if (modo === 'p') lista = lista.filter((r) => r[2] >= MINIMO);
+        lista.sort({
+          propio: (a, b) => fijo.indexOf(a[0]) - fijo.indexOf(b[0]),
+          total: porTotal, 'total-asc': (a, b) => a[2] - b[2] || nombre(a, b), nombre,
+          n: (a, b) => (b[1][cat] || 0) - (a[1][cat] || 0) || porTotal(a, b),
+          p: (a, b) => cuota(b) - cuota(a) || porTotal(a, b),
+        }[modo]);
+        const max = estado.agr === 'parl' ? 20 : 14, top = lista.slice(0, max), resto = lista.slice(max);
+        // La cifra junto a la barra: la categoría por la que se ordena o, si no, la primera del desglose.
+        const destacada = cat || cats[0];
+        const tope = Math.max(...top.map((r) => r[2]), 1);
+        const colorCat = (k) => PALETA[cats.indexOf(k) % PALETA.length];
+        const barra = ([k, g, n]) => {
+          const segs = cats.filter((c) => g[c]).map((c) => {
+            const w = estado.pct ? (100 * g[c]) / n : (100 * g[c]) / tope;
+            const tip = des ? `${c}: ${g[c]} (${pct(g[c], n)})` : `${g[c]} de ${filas.length}`;
+            return `<i style="width:${w.toFixed(2)}%;background:${des ? colorCat(c) : color[k] || 'var(--azul)'}" title="${esc(tip)}"></i>`;
+          }).join('');
+          const primera = des ? ` <span class="meta">${pct(g[destacada] || 0, n)} ${esc(destacada.toLowerCase())}</span>` : '';
+          return `<div class="fila-barra">${enlace[k] ? `<a href="${enlace[k]}">${esc(k)}</a>` : `<span>${esc(k)}</span>`}<div class="barra ancha apilada">${segs}</div><b>${n}${primera}</b></div>`;
+        };
+        const notas = {
+          clase: moc ? 'Clase: regla fija sobre el tipo del portal. «Declarativas»: saludos y pedidos de interés nacional; «Control político»: interpelación, invitación, censura o vacancia; «Comisiones»: especiales o de investigación.'
+            : 'Clase: agrupa el tipo de cada proyecto. «Declarativos»: declaran algo de interés o necesidad pública, o instituyen o reconocen algo.',
+          tipo: moc ? 'Tipo que da el portal de mociones.' : `Tipo indicativo, deducido del título con reglas fijas (${esc(x.regla_tipo || '')}).`,
+          etapa: moc ? 'Etapa: agrupa el estado del portal («Tramitada o leída»: el destino habitual de los saludos).' : 'Etapa: agrupa el estado del SPLEY.',
+          estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado actual en el SPLEY.',
+          bancada: `Bancada actual (la de la última acta) de ${moc ? 'los autores' : 'el autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ' Sin autor parlamentario: el proponente que da el SPLEY.'} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
+          parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'} Se muestran los 20 primeros según el orden elegido.`,
+        };
+        const leyenda = des ? `<ul class="leyenda">${cats.map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
+        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta">${filas.length} ${moc ? 'mociones' : 'proyectos'}. ${notas[estado.agr]}${des ? ' ' + notas[des].split(':')[0] + ' por colores.' : ''}${estado.pct ? ' Cada barra suma 100 %.' : ''}${modo === 'p' ? ` Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO}.` : ''}</p>
+          ${leyenda}<div class="barras">${top.map(barra).join('')}
+          ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}</div>`;
+        caja.querySelectorAll('[data-agr]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.agr === estado.agr));
+        caja.querySelectorAll('[data-des]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.des === estado.des));
+        caja.querySelectorAll('[data-pct]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pct === '1') === String(estado.pct)));
+      };
+      caja.querySelectorAll('[data-agr]').forEach((b) => b.addEventListener('click', () => { estado.agr = b.dataset.agr; pintar(); }));
+      caja.querySelectorAll('[data-des]').forEach((b) => b.addEventListener('click', () => { estado.des = b.dataset.des; pintar(); }));
+      caja.querySelectorAll('[data-pct]').forEach((b) => b.addEventListener('click', () => { estado.pct = b.dataset.pct === '1'; pintar(); }));
+      caja.querySelector('[data-sin-saludo]')?.addEventListener('change', pintar);
+      caja.querySelector('[data-ord]').addEventListener('change', (ev) => { estado.ord = ev.target.value; pintar(); });
+      pintar();
+    });
+    const grupo = (attr, ops, etq) => `<div class="botones" role="group" aria-label="${etq}">${ops.map(([k, t]) => `<button type="button" data-${attr}="${k}">${t}</button>`).join('')}</div>`;
+    return `<div class="estadisticas" id="${id}">
+      <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', AGRUPAR, 'Agrupar por')}</div>
+      <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', DESGLOSAR, 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
+      ${moc && saludo.size ? '<label class="meta"><input type="checkbox" data-sin-saludo> Sin las de saludo</label>' : ''}</div>
+      <div class="botones-fila"><label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
+  }
+  function seccionIniciativas(d) {
+    if (!d.iniciativas) return '';
+    return `${titulo('h2', 'Mociones y proyectos de ley', '<p><b>Mociones</b>: todas las del periodo en el portal de mociones del Congreso. Las de saludo las tramita la Junta de Portavoces y no pasan por el Pleno; se pueden quitar.</p><p><b>Proyectos de ley</b>: los presentados en esta cámara según el SPLEY. Su tipo es una clasificación indicativa del título.</p><p><b>Bancada proponente</b>: la bancada actual de los autores, según la última acta, como en el resto del sitio; no necesariamente la que tenían al presentar la iniciativa.</p>')}
+      <h3>Mociones</h3><p class="meta"><a href="#/${d.c}/mociones">Ver la lista</a></p>${estadisticas(d, 'mociones')}
+      <h3>Proyectos de ley</h3><p class="meta"><a href="#/${d.c}/proyectos">Ver la lista</a></p>${estadisticas(d, 'proyectos')}`;
+  }
+
   async function evento(c, id, modo) {
     const d = await cargar(c);
     const e = d.porId[id];
@@ -220,10 +468,12 @@
     return `<p class="meta"><a href="#/${c}">${CAMARAS[c]}</a> › <a href="#/${c}/sesion/${e.fecha}">${fecha(e.fecha)}</a></p>
       <h1${vot ? ' class="asunto"' : ''}>${vot ? esc(e.asunto || 'Votación') : 'Llamado de asistencia'}</h1>
       ${e.tipo === 'votacion' ? `<p class="resultado-global">${resultado(e)}</p>` : ''}
-      <p class="meta">${fecha(e.fecha)}, ${e.hora}${e.presidente ? ` · Preside: ${esc(e.presidente)}` : ''} · Fuente: <a href="${esc(pdf(e))}">acta ${e.version}, página ${e.pagina}</a>${e.estado !== 'ok' ? ' · <span class="etq aviso">por revisar: no cuadra con los totales impresos</span>' : ''}</p>
+      <p class="meta">${fecha(e.fecha)}, ${e.hora}${e.presidente ? ` · Preside: ${esc(e.presidente)}` : ''} · Fuente: <a href="${esc(pdf(e))}">acta ${e.version}, página ${e.pagina}</a>${e.estado === 'revisar' ? ' · <span class="etq aviso">por revisar: no cuadra con los totales impresos</span>' : ''}${e.estado === 'conciliado' ? ` · <span class="etq">conciliado</span> los totales generales impresos no cuadran con las filas; prevalecen las filas porque están completas y ${e.criterio === 'filas_y_rectificacion_explicita' ? 'coinciden con la rectificación impresa' : 'coinciden con el desglose impreso por bancada'}` : ''}${e.const ? ` · <span class="etq">${e.const.length} constancia${e.const.length > 1 ? 's' : ''}</span>` : ''}${e.clase ? ` · ${CLASE[e.clase] || e.clase}: no cuenta en los indicadores de asistencia` : ''}</p>
       ${proys ? `<h2>Proyectos de ley</h2><ul class="lista">${proys}</ul>` : ''}
+      ${mocionesVotacion(c, e)}
       <div class="botones" role="group" aria-label="Colorear por"><button data-modo="voto" aria-pressed="${modo === 'voto'}">${vot ? 'Por voto' : 'Por asistencia'}</button><button data-modo="bancada" aria-pressed="${modo === 'bancada'}">Por bancada</button></div>
       ${hemiciclo(d, e, modo)}
+      ${constancias(d, e)}
       ${tablaBancadas(d, e)}`;
   }
 
@@ -261,7 +511,7 @@
       return `<tr data-q="${esc(norm(m.nombre + ' ' + m.bancada + ' ' + m.distrito))}" data-k="${esc(JSON.stringify(k))}"><td><a href="#/${c}/p/${m.id}">${esc(m.nombre)}</a></td><td>${m.bancada}</td><td>${esc(m.distrito)}</td>
         <td class="n">${pct(m.asis.p, m.asis.n)}</td><td><div class="barra"><i style="width:${Math.round(a * 100)}%"></i></div></td><td class="n">${pct(m.coinc, m.compar)}</td></tr>`;
     }).join('');
-    return `${titulo('h1', `${CAMARAS[c]}: parlamentarios`, '<p><b>Asistencia</b>: presentes sobre los llamados de asistencia en que figura (las licencias cuentan como no presentes; las constancias de asistencia del acta cuentan como presente).</p><p><b>Coincidencia</b>: votaciones en que votó como la mayoría del resto de su bancada, sobre las que votó Sí, No o Abstención.</p><p>Pulsa el título de una columna para ordenar por ella; otra vez, para invertir el orden. Quien no tiene datos va al final.</p>')}
+    return `${titulo('h1', `${CAMARAS[c]}: parlamentarios`, '<p><b>Asistencia</b>: presentes sobre los llamados de asistencia en que figura (las licencias cuentan como no presentes; las constancias de asistencia del acta cuentan como presente; no cuentan la Junta Preparatoria ni la sesión de instalación).</p><p><b>Coincidencia</b>: votaciones en que votó como la mayoría del resto de su bancada, sobre las que votó Sí, No o Abstención. Cuentan los votos consolidados: el registro electrónico más las constancias nominales de voto del acta o del reporte.</p><p>Pulsa el título de una columna para ordenar por ella; otra vez, para invertir el orden. Quien no tiene datos va al final.</p>')}
       <div class="filtros"><input type="search" id="filtro-p" placeholder="Filtrar por nombre, bancada o región" aria-label="Filtrar parlamentarios"></div>
       <div class="tabla"><table id="tabla-p" class="ordenable"><thead><tr>${[['Nombre', 0, ''], ['Bancada', 1, ''], ['Distrito electoral', 2, ''], ['Asistencia', 3, 'n', 2], ['Coincidencia con su bancada', 4, 'n']].map(([t, k, cl, span]) => `<th class="${cl}"${span ? ` colspan="${span}"` : ''}${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${cl ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>`;
   }
@@ -633,7 +883,7 @@
 
   async function resumenFicha(d, i, m) {
     const f = await cargarFicha(d.c);
-    const asis = d.eventos.filter((e) => e.tipo === 'asistencia' && e.v[i] !== '-');
+    const asis = d.eventos.filter((e) => ordinaria(e) && e.v[i] !== '-');
     const vots = d.votaciones.filter((e) => e.v[i] !== '-');
     const per = (es) => (es.length ? `del ${fecha(es[0].fecha)} al ${fecha(es[es.length - 1].fecha)}` : 'sin registros');
     const emitidos = (m.votos.S || 0) + (m.votos.N || 0) + (m.votos.A || 0);
@@ -871,7 +1121,7 @@
     const co = coincidencias(d, d.votaciones.filter((e) => e.info));
     const otras = co.activas.filter((x) => x !== s && co.par[s + '|' + x]).map((x) => [x, co.par[s + '|' + x][0] / co.par[s + '|' + x][1], co.par[s + '|' + x][1]]).sort((a, b) => b[1] - a[1]);
     // Llamados con la mitad o más de la bancada ausente sin licencia (bancada de cada acta).
-    const llamados = d.eventos.filter((e) => e.tipo === 'asistencia').map((e) => {
+    const llamados = d.eventos.filter(ordinaria).map((e) => {
       let n = 0, a = 0;
       for (let i = 0; i < e.v.length; i++) if (e.v[i] !== '-' && d.sigla(e, i) === s) { n++; if (e.v[i] === 'a') a++; }
       return { e, n, a };
@@ -907,7 +1157,7 @@
     const fechas = [...new Set(d.eventos.map((e) => e.fecha))];
     const filas = fechas.map((f) => {
       const es = d.eventos.filter((e) => e.fecha === f);
-      const ap = es.filter((e) => e.version === 'aprobada').length, rev = es.filter((e) => e.estado !== 'ok').length;
+      const ap = es.filter((e) => e.version === 'aprobada').length, rev = es.filter((e) => e.estado === 'revisar').length;
       return `<tr><td><a href="#/${c}/sesion/${f}">${fecha(f)}</a></td><td class="n">${es.length}</td><td class="n">${ap}</td><td class="n">${es.length - ap}</td><td class="n">${rev || ''}</td></tr>`;
     }).join('');
     const ocr = d.avisos.filter((a) => /pendiente de OCR|no reconocido/.test(a.aviso));
@@ -1216,7 +1466,7 @@
   }
 
   function inasistencias(d) {
-    const asis = d.eventos.filter((e) => e.tipo === 'asistencia');
+    const asis = d.eventos.filter(ordinaria);
     const ses = (e) => e.ses || e.fecha; // dos sesiones el mismo día se distinguen por su PDF (matutina, vespertina, solemne)
     const dias = [...new Set(asis.map(ses))];
     // Por llamado: ausente, con licencia o presente en cada pase de lista. Por sesión (un día): asistió (presente en
@@ -1375,10 +1625,11 @@
       ${titulo('h2', 'Asistencia en cada llamado', `<p>Porcentaje de parlamentarios presentes en cada uno de los ${ina.n} llamados de asistencia del periodo (todas las sesiones), con las constancias de asistencia del acta ya aplicadas; las licencias cuentan como no presentes.</p><p>El detalle se abre en el llamado con menos asistencia. ⚑ marca las bancadas con la mitad o más de sus miembros ausentes sin licencia: el registro no dice por qué, por eso se muestran la agenda y lo que se votó ese día.</p>`)}
       <p class="meta">Elige un punto (o usa las flechas) para ver quiénes faltaron, la agenda de la sesión y lo que se votó ese día.</p>
       ${ina.serie}
-      ${titulo('h2', 'Asistencia por sesión', `<p>Cada una de las ${ina.nSes} sesiones con llamados de asistencia, sobre los parlamentarios que figuran en ella. <b>Asistió toda la sesión</b>: presente en todos los llamados en que no tenía licencia (la cifra de la derecha). <b>Asistencia parcial</b>: presente en unos y ausente en otros (llegó tarde o se fue antes). <b>Faltó</b>: ausente en todos. <b>Licencia</b>: solo licencias.</p><p>Con las constancias de asistencia del acta ya aplicadas. Si hubo dos sesiones el mismo día (matutina y vespertina, o una solemne), cuentan aparte.</p>`)}
+      ${titulo('h2', 'Asistencia por sesión', `<p>Cada una de las ${ina.nSes} sesiones con llamados de asistencia, sobre los parlamentarios que figuran en ella. <b>Asistió toda la sesión</b>: presente en todos los llamados en que no tenía licencia (la cifra de la derecha). <b>Asistencia parcial</b>: presente en unos y ausente en otros (llegó tarde o se fue antes). <b>Faltó</b>: ausente en todos. <b>Licencia</b>: solo licencias.</p><p>Con las constancias de asistencia del acta ya aplicadas. Si hubo dos sesiones el mismo día (matutina y vespertina, o una solemne), cuentan aparte. No cuentan la Junta Preparatoria ni la sesión de instalación, que no son sesiones de la legislatura ordinaria.</p>`)}
       ${ina.sesiones}
       ${titulo('h2', 'Más inasistencias', '<p>Los quince parlamentarios con más inasistencias del periodo. Las licencias se muestran aparte y no cuentan como inasistencias.</p><p><b>Por sesión</b>: cada sesión cuenta una vez (si hubo dos el mismo día, matutina y vespertina o una solemne, cuentan aparte). <b>Faltó</b> si figura ausente en todos los llamados de asistencia de esa sesión; <b>asistencia parcial</b> si estuvo presente en unos y ausente en otros (llegó tarde o se fue antes). Así una sesión con muchos llamados no pesa más que otra.</p><p><b>Por llamado</b>: cada pase de lista cuenta una vez; quien llega tarde o se va antes suma una ausencia por cada llamado que se perdió.</p><p><b>Número</b>: sesiones o llamados. <b>Porcentaje</b>: sobre los que le tocaron (quien se incorporó después tiene menos); solo entran quienes figuran en al menos 3 sesiones o 10 llamados.</p><p><b>Constancias</b>: quien figura ausente en el reporte de asistencia pero tiene constancia de asistencia en el acta de la sesión («más los senadores…, cuya constancia dejó la Presidencia») cuenta como presente en ese llamado (el de la hora que indica el acta o, si no la indica, el primero del día en que figuraba ausente). Un llamado impreso dos veces se cuenta una vez.</p><p>Una ausencia en un pase de lista dice que no estaba en ese momento, no que la falta sea injustificada. La sigla es la bancada actual, según la última acta.</p>')}
       ${ina.barras}
+      ${seccionIniciativas(d)}
       ${await visitasCamara(d)}`;
   }
 
@@ -1401,7 +1652,7 @@
   function subnav(c, sec) {
     const nav = document.getElementById('sub');
     if (!c) { nav.hidden = true; return; }
-    const secciones = [['analisis', 'Análisis'], ['parlamentarios', 'Parlamentarios'], ['bancadas', 'Bancadas'], ['comisiones', 'Comisiones'], ['', 'Sesiones'], ['estado', 'Estado de los datos'], ['composicion', 'Composición']];
+    const secciones = [['analisis', 'Análisis'], ['parlamentarios', 'Parlamentarios'], ['bancadas', 'Bancadas'], ['comisiones', 'Comisiones'], ['', 'Sesiones'], ['proyectos', 'Proyectos de ley'], ['mociones', 'Mociones'], ['estado', 'Estado de los datos'], ['composicion', 'Composición']];
     nav.innerHTML = `<div>${secciones.map(([k, t]) => `<a href="#/${c}${k ? '/' + k : ''}"${k === sec ? ' class="activo" aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
     nav.hidden = false;
   }
@@ -1424,6 +1675,8 @@
       else if (sec === 'parlamentarios') html = await parlamentarios(c);
       else if (sec === 'p') html = await parlamentario(c, arg, modo);
       else if (sec === 'estado') html = await estado(c);
+      else if (sec === 'mociones') html = await listaMociones(c);
+      else if (sec === 'proyectos') html = await listaProyectos(c);
       else if (sec === 'bancadas') html = await bancadas(c, arg);
       else if (sec === 'comisiones') html = await comisiones(c, arg, modo, extra);
       else if (sec === 'analisis') html = await analisis(c, arg, modo);

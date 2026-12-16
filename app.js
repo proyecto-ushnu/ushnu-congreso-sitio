@@ -896,7 +896,8 @@
   function votoComision(c, d, com, id) {
     const e = com && (com.votaciones || []).find((x) => x.id === id);
     if (!e) return noHay();
-    const fuente = fuentesCom(e) || (e.fuente === 'acta' && e.url ? `<a href="${esc(e.url)}">acta de la sesión</a>` : `<a href="${esc(com.url)}sesiones/">página de sesiones de la comisión</a>`);
+    const pagSes = (com.sesiones || []).find((x) => x.id === e.sesion)?.pag || com.url;
+    const fuente = fuentesCom(e) || (e.fuente === 'acta' && e.url ? `<a href="${esc(e.url)}">acta de la sesión</a>` : `<a href="${esc(pagSes)}sesiones/">página de sesiones de la comisión</a>`);
     const cab = `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/comisiones`, 'Comisiones'], [`#/${c}/comisiones/${com.id}`, esc(com.nombre)], [null, 'Votación']])}
       <h1 class="asunto">${esc(legible(e.asunto, e.presidente) || 'Votación')}</h1>
       <p class="resultado-global">${recuentoCom(e)}</p>`;
@@ -1016,7 +1017,8 @@
     const enlace = (u, t) => (u && /^https?:/.test(u) ? `<a href="${esc(u)}">${t}</a>` : '');
     const sesiones = com.sesiones.map((s) => {
       const e = estadoSesion(s);
-      const vot = s.vot === 'acuerdos' ? `<a href="${esc(com.url)}sesiones/">votaciones</a>` : s.vot && s.vot !== 'acta' ? enlace(s.vot, 'votaciones') : '';
+      // La página donde está listada la sesión (una comisión puede tener dos páginas en la web de la cámara).
+      const vot = s.vot === 'acuerdos' ? `<a href="${esc(s.pag || com.url)}sesiones/">votaciones</a>` : s.vot && s.vot !== 'acta' ? enlace(s.vot, 'votaciones') : '';
       const docs = [enlace(s.asis, 'asistencia'), enlace(s.acta, 'acta'), vot, enlace(s.trans, 'transcripción')].filter(Boolean).join(' · ');
       const BASE = { acta: 'acta, con contexto de la transcripción', hoja: 'hoja leída', xlsx: 'hoja en Excel', mosaico: 'hoja partida en páginas, reconstruida', firmas: 'hoja escaneada, firmas comprobadas a la vista', lista: 'lista de apertura de la transcripción' };
       const pres = s.leida ? ` · ${s.pres} de ${s.tit} titulares presentes${s.pend ? ` (${s.pend} con estado pendiente, fuera del cálculo)` : ''}${s.supl ? ` y ${s.supl} suplente${s.supl > 1 ? 's' : ''}` : ''} (${(s.base || []).map((b) => BASE[b] || b).join(', ')})` : '';
@@ -1033,7 +1035,7 @@
     const AYUDA_REGISTRO = '<p>Lo que consta en los documentos, sin deducir más: <b>registro</b> = primera y última hoja en que figura; <b>omisión documental</b> = un documento intermedio que no lo nombra (un acta que solo lista a los asistentes, una hoja parcial), que no es una baja. Una ausencia solo cuenta en una <b>hoja completa</b>: la que registra también a quienes no asistieron en ese papel. <b>Altas y bajas</b> solo se afirman con un documento (acta, oficio), que se cita.</p>';
     return `${migas(c, ['comisiones', 'Comisiones'], esc(com.nombre))}
       ${titulo('h1', esc(com.nombre), AYUDA_COMISIONES)}
-      <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a></p>
+      <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a>${(com.otras || []).length ? ` (la cámara la lista también en ${com.otras.map((u, i) => `<a href="${esc(u)}">otra página${com.otras.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(', ')}; aquí se reúnen las sesiones de todas)` : ''}</p>
       <p class="meta"><b>Asistencia de titulares: ${pct(a.pres, a.tit)}</b> (${a.pres} de ${a.tit} registros) · cobertura: ${coberturaTxt(a)}${a.excluidas ? `; ${a.excluidas === 1 ? 'la otra no tiene' : `las otras ${a.excluidas} no tienen`} evidencia de asistencia y queda${a.excluidas === 1 ? '' : 'n'} fuera` : ''}. Las licencias y las inasistencias justificadas no son incumplimientos: cuentan como no presentes porque el indicador mide presencia.</p>
       ${dc ? frescura(dc) : ''}
       ${hemi ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. La presidencia va arriba y los demás miembros abajo, en filas. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}

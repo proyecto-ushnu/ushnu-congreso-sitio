@@ -635,7 +635,7 @@
         };
         const notas = {
           clase: moc ? 'Clase: regla fija sobre el tipo del portal. «Declarativas»: saludos y pedidos de interés nacional; «Control político»: interpelación, invitación, censura o vacancia; «Comisiones»: especiales o de investigación.'
-            : 'Clase: agrupa el tipo de cada proyecto. «Declarativos»: declaran algo de interés o necesidad pública, o instituyen o reconocen algo.',
+            : 'Clase: agrupa el tipo de cada proyecto, deducido del título. «Declarativos»: solo los simbólicos, que declaran algo de interés o necesidad pública, instituyen un día o reconocen una fecha, un legado o un benemérito. No lo son, aunque digan «declara» o «reconoce»: declarar en emergencia o en reorganización (abre un régimen de excepción) ni reconocer un derecho, un pago o una condición (crean obligaciones); van en «Crean, regulan o autorizan». Una reforma constitucional va siempre en «Modifican o derogan normas».',
           tipo: moc ? 'Tipo que da el portal de mociones.' : `Tipo indicativo, deducido del título con reglas fijas (${esc(x.regla_tipo || '')}).`,
           etapa: moc ? 'Etapa: agrupa el estado del portal («Tramitada o leída»: el destino habitual de los saludos).' : 'Etapa: agrupa el estado del SPLEY.',
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado actual en el SPLEY.',

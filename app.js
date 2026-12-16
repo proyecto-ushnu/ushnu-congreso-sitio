@@ -182,7 +182,7 @@
   }
 
   // Orden de presentación de las bancadas en el hemiciclo, de izquierda a derecha (propuesta de Andre Carrillo,
-  // proyecto-ushnu/ushnu-congreso-datos#1). No reordena `d.siglas`: ese array indexa los códigos de las actas.
+  // proyecto-ushnu/ushnu-congreso-sitio#1). No reordena `d.siglas`: ese array indexa los códigos de las actas.
   // Una bancada que no esté en la lista va al final, en el orden de siempre.
   const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
 

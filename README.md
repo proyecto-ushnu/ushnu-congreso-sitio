@@ -4,7 +4,7 @@ Página y datos de **https://congreso.proyecto-ushnu.org**: asistencia y votacio
 
 Este repositorio se actualiza solo, dos veces al día. No se edita a mano: lo genera el flujo de lectura de Ushnu.
 
-**Para cambiar el diseño o el código de la página** (`app.js`, `estilo.css`, `index.html`, `img/`), abre el PR en la carpeta `sitio/` del repositorio `proyecto-ushnu/ushnu-congreso-dimensiones`, no aquí: cada publicación copia esa carpeta sobre este repositorio (`rsync --delete`) y borra lo que se haya cambiado directamente en él. El rediseño de André Carrillo (PR #4 de este repositorio, 16 dic 2026) se trasladó allí para no perderlo.
+**Para cambiar el diseño o el código de la página** (`app.js`, `estilo.css`, `index.html`, `img/`), abre el PR en la carpeta `sitio/` del repositorio `proyecto-ushnu/ushnu-congreso-observatorio`, no aquí: cada publicación copia esa carpeta sobre este repositorio (`rsync --delete`) y borra lo que se haya cambiado directamente en él. El rediseño de André Carrillo (PR #4 de este repositorio, cuando se llamaba `ushnu-congreso-datos`, 16 dic 2026) se trasladó allí para no perderlo.
 
 ## Datos
 

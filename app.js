@@ -1250,7 +1250,8 @@
       const filas = tabla.tBodies[0].rows;
       for (const tr of filas) {
         const ok = (!q || tr.dataset.q.includes(q)) && campos.every((k) => !est[k] || tr.dataset[k] === est[k]);
-        if (ok) visibles.push(tr); else tr.hidden = true;
+        tr.hidden = !ok;
+        if (ok) visibles.push(tr);
       }
       if (pag) pag.aplicar(visibles, true);
       caja.querySelector('[data-cuenta]').textContent = `${visibles.length} de ${filas.length}`;

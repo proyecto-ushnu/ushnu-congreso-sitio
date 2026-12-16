@@ -222,7 +222,36 @@
     return ruta(p);
   };
 
-  // Comisión: la presidencia en el asiento de arriba y los demás en filas, dentro de un rectángulo.
+  // Asientos de comisión: semicírculo en filas concéntricas, con ángulos escalonados entre filas
+  // (sin columnas radiales) y reparto proporcional de escaños al largo de cada arco.
+  function asientosComision(n) {
+    if (!n) return { out: [], radio: 0.1 };
+    const filas = n <= 6 ? 1 : n <= 13 ? 2 : n <= 27 ? 3 : n <= 45 ? 4 : 5;
+    const r0 = filas === 1 ? 0.82 : filas === 2 ? 0.52 : filas === 3 ? 0.48 : filas === 4 ? 0.46 : 0.45;
+    const radios = filas === 1 ? [r0] : Array.from({ length: filas }, (_, k) => r0 + ((1 - r0) * k) / (filas - 1));
+    const suma = radios.reduce((a, b) => a + b, 0);
+    const exactos = radios.map((r) => (n * r) / suma);
+    const por = exactos.map(Math.round);
+    let dif = n - por.reduce((a, b) => a + b, 0);
+    for (let k = filas - 1; dif > 0; k = (k - 1 + filas) % filas) { por[k]++; dif--; }
+    for (let k = filas - 1; dif < 0; k = (k - 1 + filas) % filas) {
+      if (por[k] > 1) { por[k]--; dif++; }
+    }
+    const out = [];
+    radios.forEach((r, k) => {
+      for (let j = 0; j < por[k]; j++) {
+        const t = Math.PI * (1 - (j + 0.5) / por[k]);
+        out.push({ x: r * Math.cos(t), y: -r * Math.sin(t), t });
+      }
+    });
+    out.sort((a, b) => b.t - a.t);
+    const separacion = filas > 1 ? (1 - r0) / (filas - 1) : 0.4;
+    const cuerdas = radios.flatMap((r, k) => por[k] > 1 ? [2 * r * Math.sin(Math.PI / (2 * por[k]))] : [0.4]);
+    const radio = Math.min(0.42 * separacion, ...cuerdas.map((c) => 0.42 * c), 0.17);
+    return { out, radio };
+  }
+
+  // Comisión: hemiciclo con los miembros y la presidencia fuera del arco, en la mesa (centro inferior).
   function sala(d, e, modo, rotulo, resalta = '') {
     const orden = [
       ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
@@ -235,31 +264,27 @@
     const pres = gente.find(esPres);
     const resto = gente.filter((g) => !esPres(g))
       .sort((a, b) => (orden.indexOf(a.s) - orden.indexOf(b.s)) || (prio.indexOf(a.v) - prio.indexOf(b.v)) || a.m.nombre.localeCompare(b.m.nombre));
-    const cols = Math.max(4, Math.min(10, Math.round(Math.sqrt(Math.max(resto.length, 1) * 3))));
-    const filas = Math.max(1, Math.ceil(resto.length / cols));
-    const r = 2.1, sep = 5.8, mg = 3;
-    const ancho = mg * 2 + (cols - 1) * sep;
-    const alto = mg * 2 + (filas - 1) * sep + (pres ? sep : 0);
+    const { out, radio } = asientosComision(resto.length);
+    const r = Math.min(radio, 0.22);
+    const m = Math.max(0.06, r + 0.01);
     const color = (g) => (resalta ? (g.s === resalta ? d.color[g.s] : '#d6d6dc') : modo === 'bancada' ? d.color[g.s] : VOTO[g.v][1]);
     const punto = (g, x, y) => {
-      const fill = color(g), borde = fill === '#ffffff' || fill === '#e6e6e9' ? ' stroke="#b5b5bb" stroke-width="0.2"' : '';
+      const fill = color(g), borde = fill === '#ffffff' || fill === '#e6e6e9' ? ' stroke="#b5b5bb" stroke-width="0.004"' : '';
       const cargo = rotulo ? rotulo(g.m.id) : '';
-      return `<a href="#/${d.c}/p/${g.m.id}"><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${r}" fill="${fill}"${borde}><title>${esc(g.m.nombre)} (${g.s})${cargo ? ' · ' + esc(cargo) : ''}: ${esc(VOTO[g.v][0])}</title></circle></a>`;
+      return `<a href="#/${d.c}/p/${g.m.id}"><circle cx="${x.toFixed(4)}" cy="${y.toFixed(4)}" r="${r.toFixed(4)}" fill="${fill}"${borde}><title>${esc(g.m.nombre)} (${g.s})${cargo ? ' · ' + esc(cargo) : ''}: ${esc(VOTO[g.v][0])}</title></circle></a>`;
     };
-    const puntos = [];
-    if (pres) puntos.push(punto(pres, ancho / 2, mg));
-    resto.forEach((g, k) => {
-      const f = Math.floor(k / cols), enFila = Math.min(cols, resto.length - f * cols);
-      const x0 = (ancho - (enFila - 1) * sep) / 2;
-      puntos.push(punto(g, x0 + (k % cols) * sep, mg + (pres ? sep : 0) + f * sep));
-    });
+    const puntos = resto.map((g, k) => punto(g, out[k].x, out[k].y)).join('');
+    // La presidencia va en la mesa, fuera del hemiciclo (centro inferior).
+    const mesaY = r + 0.16;
+    const mesa = pres ? `<g class="mesa-presidencia">${punto(pres, 0, mesaY)}<text x="0" y="${(mesaY + r + 0.085).toFixed(4)}" text-anchor="middle" class="etq-mesa" font-size="0.085">Presidencia</text></g>` : '';
+    const yb = pres ? mesaY + r + 0.18 : m;
     const n = {};
     gente.forEach((g) => { const k = modo === 'bancada' ? g.s : g.v; n[k] = (n[k] || 0) + 1; });
     const claves = resalta ? [resalta].filter((x) => n[x]) : modo === 'bancada' ? orden.filter((x) => n[x]) : prio.split('').filter((v) => n[v]);
     const leyenda = claves.map((k) => modo === 'bancada'
       ? `<li><span class="punto" style="background:${d.color[k]}"></span>${esc(d.siglas.find((x) => x.sigla === k).nombre)} (${k})<b>${n[k]}</b></li>`
       : `<li><span class="punto" style="background:${VOTO[k][1]}"></span>${VOTO[k][0]}<b>${n[k]}</b></li>`).join('');
-    return `<div class="hemi sala"><svg viewBox="0 0 ${ancho.toFixed(2)} ${alto.toFixed(2)}" role="img" aria-label="Comisión: ${gente.length} miembros, con la presidencia arriba">${puntos.join('')}</svg><ul class="leyenda">${leyenda}</ul></div>`;
+    return `<div class="hemi sala"><svg viewBox="${(-1 - m).toFixed(3)} ${(-1 - m).toFixed(3)} ${(2 + 2 * m).toFixed(3)} ${(yb + 1 + m).toFixed(3)}" role="img" aria-label="Comisión: ${gente.length} miembros en hemiciclo, con la presidencia en la mesa">${puntos}${mesa}</svg><ul class="leyenda">${leyenda}</ul></div>`;
   }
 
   // ---------- Vistas ----------
@@ -976,6 +1001,35 @@
       <ul class="lista">${xs.map((x) => `<li>${esc(corto(legible(x.asunto), 200))}<br><span class="meta">${fecha(x.fecha)} · ${esc(x.detalle)}${/^https?:/.test(x.url) ? ` · <a href="${esc(x.url)}">acta</a>` : ''}</span></li>`).join('')}</ul></details>`;
   }
 
+  function directorioComision(d, com) {
+    const dir = (com.directorio || []).filter((x) => d.idx[x.id] !== undefined);
+    if (!dir.length) return '';
+    const tit = dir.filter((x) => x.papel === 'Titular'), sup = dir.filter((x) => x.papel === 'Suplente');
+    const ORDEN = { Presidente: 0, Vicepresidente: 1, Secretario: 2, Coordinador: 3, Titular: 4, Suplente: 5 };
+    const ordenar = (xs) => xs.slice().sort((a, b) => (ORDEN[a.cargo] ?? 9) - (ORDEN[b.cargo] ?? 9));
+    const fila = (x) => {
+      const p = d.parlamentarios[d.idx[x.id]];
+      return `<tr${x.papel === 'Suplente' ? ' data-dir-sup-fila hidden' : ''}><td><a href="#/${d.c}/p/${p.id}">${esc(p.nombre)}</a></td><td><span class="punto" style="background:${d.color[p.bancada] || '#ccc'}"></span> ${esc(p.bancada)}</td><td>${esc(x.cargo)}</td></tr>`;
+    };
+    // Composición oficial: solo titulares, con la bancada actual en el Pleno.
+    const ult = d.eventos[d.eventos.length - 1];
+    const ids = new Set(tit.map((x) => x.id));
+    const cargo = Object.fromEntries(tit.map((x) => [x.id, x.cargo]));
+    const hemi = tit.length && ult ? sala(d, { b: ult.b, v: d.parlamentarios.map((p) => (ids.has(p.id) ? 'p' : '-')).join('') },
+      'bancada', (id) => cargo[id] || 'Titular') : '';
+    const filas = ordenar(tit).map(fila).join('') + ordenar(sup).map(fila).join('');
+    const casilla = sup.length ? `<label class="meta"><input type="checkbox" data-dir-sup> Mostrar suplentes (${sup.length})</label>` : '';
+    return `${titulo('h2', `Directorio oficial (${tit.length} titulares${sup.length ? ` y ${sup.length} suplentes` : ''})`, '<p>Nómina publicada por la cámara en la página de la comisión («Sobre la comisión» en el Senado; «Integrantes» en la Cámara de Diputados). Es la composición oficial vigente y la bancada que se muestra es la actual en el Pleno. La composición usa solo a los titulares; marca la casilla para ver también a los suplentes. No depende de las hojas de asistencia, así que incluye comisiones cuyas hojas aún no se han publicado o leído.</p>')}
+      <div class="dos-col directorio-oficial">
+        <div>${hemi || '<p class="meta">La página oficial no publica titulares para esta comisión.</p>'}</div>
+        <div>
+          <div class="dir-cabecera">${casilla}<span class="meta">${tit.length} titulares</span></div>
+          <div class="tabla"><table id="dir-miembros"><thead><tr><th>Nombre</th><th>Bancada</th><th>Cargo</th></tr></thead><tbody>${filas}</tbody></table></div>
+        </div>
+      </div>
+      <p class="meta">Fuente: <a href="${esc(dir[0].url || com.url)}">página de la comisión</a>.</p>`;
+  }
+
   function comision(c, d, com, modo, minVot, dc) {
     if (!com) return noHay();
     const persona = (id) => d.parlamentarios[d.idx[id]];
@@ -1030,13 +1084,15 @@
     // Hemiciclo de la comisión: sus titulares, con la bancada que tienen hoy en el Pleno.
     const ult = d.eventos[d.eventos.length - 1], ids = new Set(tit.map((m) => m.id)), cargo = Object.fromEntries(tit.map((m) => [m.id, m.cargo]));
     const hemi = tit.length ? sala(d, { b: ult.b, v: d.parlamentarios.map((p) => (ids.has(p.id) ? 'p' : '-')).join('') }, 'bancada', (id) => cargo[id]) : '';
+    const directorioTitulares = (com.directorio || []).some((x) => x.papel === 'Titular' && d.idx[x.id] !== undefined);
     const AYUDA_REGISTRO = '<p>Lo que consta en los documentos, sin deducir más: <b>registro</b> = primera y última hoja en que figura; <b>omisión documental</b> = un documento intermedio que no lo nombra (un acta que solo lista a los asistentes, una hoja parcial), que no es una baja. Una ausencia solo cuenta en una <b>hoja completa</b>: la que registra también a quienes no asistieron en ese papel. <b>Altas y bajas</b> solo se afirman con un documento (acta, oficio), que se cita.</p>';
     return `${migas(c, ['comisiones', 'Comisiones'], esc(com.nombre))}
       ${titulo('h1', esc(com.nombre), AYUDA_COMISIONES)}
       <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a>${(com.otras || []).length ? ` (la cámara la lista también en ${com.otras.map((u, i) => `<a href="${esc(u)}">otra página${com.otras.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(', ')}; aquí se reúnen las sesiones de todas)` : ''}</p>
       <p class="meta"><b>Asistencia de titulares: ${pct(a.pres, a.tit)}</b> (${a.pres} de ${a.tit} registros) · cobertura: ${coberturaTxt(a)}${a.excluidas ? `; ${a.excluidas === 1 ? 'la otra no tiene' : `las otras ${a.excluidas} no tienen`} evidencia de asistencia y queda${a.excluidas === 1 ? '' : 'n'} fuera` : ''}. Las licencias y las inasistencias justificadas no son incumplimientos: cuentan como no presentes porque el indicador mide presencia.</p>
       ${dc ? frescura(dc) : ''}
-      ${hemi ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. La presidencia va arriba y los demás miembros abajo, en filas. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}
+      ${directorioComision(d, com)}
+      ${hemi && !directorioTitulares ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. La presidencia va arriba y los demás miembros abajo, en filas. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}
       <p class="meta">Base: ${(com.hojas || []).length} hojas de asistencia leídas, del ${fecha(com.hojas[0])} al ${fecha(com.hojas[com.hojas.length - 1])}. Es la composición que consta en esos documentos, no la nómina acreditada por la cámara: las altas y bajas solo se afirman con un acta u oficio.</p>${hemi}` : ''}
       ${titulo('h2', tit.length ? `Asistencia de los miembros (${tit.length})` : 'Asistencia de los miembros', AYUDA_REGISTRO)}
       ${tit.length ? `<p class="meta">Titulares vigentes según las hojas (la más reciente leída: ${(com.hojas || []).length ? fecha(com.hojas[com.hojas.length - 1]) : '—'}). Asistencia sobre las sesiones con hoja leída en que figuran como titulares: quien se incorporó después o falta en algún documento tiene un denominador menor. Pulsa el título de una columna para ordenar.</p>
@@ -1052,10 +1108,14 @@
   async function comisionesDe(d, m) {
     let dc;
     try { dc = await cargarComisiones(d.c); } catch { return ''; }
-    const suyas = dc.comisiones.map((com) => [com, com.miembros.find((x) => x.id === m.id)]).filter(([, x]) => x);
+    const suyas = dc.comisiones.map((com) => [com, com.miembros.find((x) => x.id === m.id),
+      (com.directorio || []).find((x) => x.id === m.id)]).filter(([, x, dir]) => x || dir);
     if (!suyas.length) return '';
-    return `${titulo('h2', 'Comisiones', '<p>Según las hojas de asistencia de las comisiones: cargo en la hoja más reciente en que figura y asistencia sobre las sesiones con hoja legible en que figura como titular. Las licencias cuentan como no presentes.</p>')}
-      <ul class="lista">${suyas.map(([com, x]) => `<li><a href="#/${d.c}/comisiones/${com.id}">${esc(com.nombre)}</a> <span class="etq">${esc(x.cargo)}</span><br><span class="meta">${x.cargo === 'Suplente' ? `asistió como suplente a ${x.supl} sesión${x.supl === 1 ? '' : 'es'}` : `asistió a ${x.A} de ${x.n} sesiones (${pct(x.A, x.n)})${x.L ? ` · ${x.L} con licencia` : ''}${x.J ? ` · ${x.J} inasistencia${x.J > 1 ? 's' : ''} justificada${x.J > 1 ? 's' : ''}` : ''}${x.I ? ` · ${x.I} inasistencia${x.I > 1 ? 's' : ''} injustificada${x.I > 1 ? 's' : ''}` : ''}`}</span></li>`).join('')}</ul>`;
+    return `${titulo('h2', 'Comisiones', '<p>Según las hojas de asistencia de las comisiones: cargo en la hoja más reciente en que figura y asistencia sobre las sesiones con hoja legible en que figura como titular. Las licencias cuentan como no presentes. Si la comisión aún no tiene hojas leídas, se muestra el cargo del directorio oficial publicado por la cámara.</p>')}
+      <ul class="lista">${suyas.map(([com, x, dir]) => {
+        if (x) return `<li><a href="#/${d.c}/comisiones/${com.id}">${esc(com.nombre)}</a> <span class="etq">${esc(x.cargo)}</span><br><span class="meta">${x.cargo === 'Suplente' ? `asistió como suplente a ${x.supl} sesión${x.supl === 1 ? '' : 'es'}` : `asistió a ${x.A} de ${x.n} sesiones (${pct(x.A, x.n)})${x.L ? ` · ${x.L} con licencia` : ''}${x.J ? ` · ${x.J} inasistencia${x.J > 1 ? 's' : ''} justificada${x.J > 1 ? 's' : ''}` : ''}${x.I ? ` · ${x.I} inasistencia${x.I > 1 ? 's' : ''} injustificada${x.I > 1 ? 's' : ''}` : ''}`}</span></li>`;
+        return `<li><a href="#/${d.c}/comisiones/${com.id}">${esc(com.nombre)}</a> <span class="etq">${esc(dir.cargo)}</span><br><span class="meta">Según el directorio oficial de la comisión; sin hojas de asistencia leídas.</span></li>`;
+      }).join('')}</ul>`;
   }
 
   // ---------- Ficha parlamentaria ----------
@@ -2383,6 +2443,9 @@
       html = `<h1>No se pudieron cargar los datos</h1><p>${esc(err.message)}</p>`;
     }
     app.innerHTML = html;
+    app.querySelector('[data-dir-sup]')?.addEventListener('change', (ev) => {
+      app.querySelectorAll('[data-dir-sup-fila]').forEach((tr) => { tr.hidden = !ev.target.checked; });
+    });
     app.querySelectorAll('[data-ir]').forEach((a) => a.addEventListener('click', (ev) => {
       ev.preventDefault();
       const destino = document.getElementById(a.dataset.ir);

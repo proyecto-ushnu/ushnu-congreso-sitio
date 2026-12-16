@@ -291,6 +291,13 @@ a.sigla:hover { box-shadow: none; background: #f4f4f7; }
 .bancadas-sel a[aria-current="page"] .meta { color: #dfe3f5; }
 .dos-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 40px; }
 .dos-col .fila-barra { grid-template-columns: minmax(120px, 200px) 1fr 50px; }
+.directorio-oficial { grid-template-columns: minmax(260px, .9fr) minmax(320px, 1.3fr); align-items: start; }
+.directorio-oficial .hemi.sala { grid-template-columns: 1fr; }
+.etq-mesa { font-family: system-ui, sans-serif; font-weight: 600; fill: var(--gris); }
+.dir-cabecera { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 12px 0; }
+.dir-cabecera label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dir-cabecera input[type="checkbox"] { margin: 0; padding: 0; flex: none; }
+@media (max-width: 760px) { .directorio-oficial { grid-template-columns: 1fr; } }
 .lista.compacta li { padding: 5px 0; }
 [hidden] { display: none !important; }
 /* Portada moderna */

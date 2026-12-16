@@ -459,6 +459,7 @@
     numero: 'el asunto de la votación cita la moción',
     hora: 'el asunto no la cita; se enlaza porque la hora de un resultado registrado en el portal coincide con esta votación y con ninguna otra',
   };
+  const COMO_CORTO = { numero: 'Citada en el asunto', hora: 'Enlazada por la hora del portal' };
   function mocionesVotacion(c, e) {
     const ms = e.mociones.filter((id) => mociones[id]);
     if (!ms.length) return '';
@@ -470,9 +471,11 @@
       const seg = v[2] ? ` Según el portal, «${esc(v[2])}» a las ${hp}${fp !== e.fecha ? ` del ${fecha(fp)}` : ''}: ${dif}.${v[5] ? ' <span class="etq aviso">problemático: más de 12 horas de diferencia</span>' : ''}` : '';
       return `<li><b><a href="${esc(m.url)}">Moción ${m.numero}</a></b>: ${esc(corto(m.sumilla, 320))}<br>
         <span class="meta">${esc(m.tipo)} · presentada el ${fecha(m.fecha)}${m.firmantes.length ? `. Autores: ${firmantesMocion(c, m)}` : ''} · Estado en el portal: ${esc(m.estado)}</span><br>
-        <span class="meta">Enlace: ${COMO[v[1]] || ''}.${seg}</span></li>`;
+        <span class="meta">${COMO_CORTO[v[1]] || ''}.${seg}</span></li>`;
     }).join('');
-    return `<h2>Mociones de orden del día</h2><ul class="lista">${items}</ul><p class="meta"><a href="#/${c}/iniciativas/mociones">Todas las mociones de la cámara</a></p>`;
+    return `${titulo('h2', 'Mociones de orden del día', `<p>Mociones del <a href="${PORTAL_MOCIONES}">portal de mociones</a> enlazadas con esta votación.</p>
+      <p><b>Citada en el asunto</b>: ${COMO.numero}. <b>Por la hora del portal</b>: ${COMO.hora}.</p>
+      <p>Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>`)}<ul class="lista">${items}</ul><p class="meta"><a href="#/${c}/iniciativas/mociones">Todas las mociones de la cámara</a></p>`;
   }
 
   async function contenidoMociones(c) {
@@ -488,9 +491,13 @@
       const nav = document.getElementById('moc-paginas');
       if (nav) paginador(nav, 10).aplicar([...document.querySelectorAll('#moc-tabla tbody tr')]);
     });
-    return `<p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso, sin las de saludo (que no pasan por el Pleno). ${ms.length} mociones; ${con} con al menos una votación del Pleno enlazada.</p>
-      <h2>Mociones que pueden pasar por el Pleno <span class="meta">(${ms.length})</span></h2>
-      <p class="meta">Una votación se enlaza con una moción cuando su asunto cita el número de la moción, o cuando el portal registró un resultado de la moción («admitida a debate», «aprobada»…) a la hora de una sola votación de esa sesión. Lo que no cumple eso no se enlaza. Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>
+    const x = cache[c].iniciativas?.mociones, todas = x?.filas.length || 0;
+    const saludos = x ? x.filas.filter((f) => /saludo/i.test(x.tipos[f[0]])).length : 0;
+    return `${titulo('h2', `Mociones que pueden pasar por el Pleno <span class="meta">(${ms.length})</span>`,
+      `<p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso.</p>
+       <p>Esta lista deja fuera las de saludo${saludos ? ` (${saludos.toLocaleString('es-PE')} de ${todas.toLocaleString('es-PE')})` : ''}: las tramita la Junta de Portavoces y no pasan por el Pleno. Las estadísticas de arriba sí las cuentan, salvo que marques «Sin las de saludo».</p>
+       <p><b>Votaciones</b>: una votación se enlaza con una moción cuando su asunto cita el número de la moción, o cuando el portal registró un resultado de la moción («admitida a debate», «aprobada»…) a la hora de una sola votación de esa sesión. Lo que no cumple eso no se enlaza. Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>`)}
+      <p class="meta">${con} con al menos una votación del Pleno enlazada · fuente: <a href="${PORTAL_MOCIONES}">portal de mociones</a></p>
       <div class="tabla"><table id="moc-tabla"><thead><tr><th class="n">N.º</th><th>Presentada</th><th>Sumilla</th><th>Estado en el portal</th><th>Votaciones</th></tr></thead><tbody>${filas}</tbody></table></div>
       <nav class="paginas" id="moc-paginas" aria-label="Páginas de mociones"></nav>`;
   }
@@ -515,8 +522,10 @@
       };
       q.addEventListener('input', pintar); est.addEventListener('change', pintar); pintar();
     });
-    return `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a> (lectura del ${leido(L.actualizado)}). Las votaciones son las del Pleno cuyo asunto cita el número del proyecto. El origen oficial del expediente es el SPLEY.</p>
-      <h2>Lista <span class="meta">(${L.proyectos.length})</span></h2>
+    return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString('es-PE')})</span>`,
+      `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. El expediente oficial de cada uno está en el SPLEY.</p>
+       <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
+      <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
       <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">
         <select id="proy-est" aria-label="Estado en SPLEY"><option value="">Todos los estados</option>${estados.map((e) => `<option>${esc(e)}</option>`).join('')}</select></div>
       <div id="proy-lista"></div>
@@ -632,11 +641,16 @@
           tipo: moc ? 'Tipo que da el portal de mociones.' : `Tipo indicativo, deducido del título con reglas fijas (${esc(x.regla_tipo || '')}).`,
           etapa: moc ? 'Etapa: agrupa el estado del portal («Tramitada o leída»: el destino habitual de los saludos).' : 'Etapa: agrupa el estado del SPLEY.',
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado actual en el SPLEY.',
-          bancada: `Bancada actual (la de la última acta) de ${moc ? 'los autores' : 'el autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ' Sin autor parlamentario: el proponente que da el SPLEY.'} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
+          bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ' Sin autor parlamentario: el proponente que da el SPLEY.'} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
           parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'} Se muestran los 20 primeros según el orden elegido.`,
         };
         const leyenda = des ? `<ul class="leyenda">${cats.map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
-        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta">${filas.length} ${moc ? 'mociones' : 'proyectos'}. ${notas[estado.agr]}${des ? ' ' + notas[des].split(':')[0] + ' por colores.' : ''}${estado.pct ? ' Cada barra suma 100 %.' : ''}${modo === 'p' ? ` Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO}.` : ''}</p>
+        // A la vista, la cifra; lo que explica cómo se cuenta, en el «?» de al lado.
+        const explica = ayuda([`<p>${notas[estado.agr]}</p>`, des ? `<p><b>Colores</b>: ${notas[des].replace(/^(Clase|Etapa): /, '')}</p>` : '',
+          estado.pct ? '<p>En porcentaje, cada barra suma 100 %.</p>' : '',
+          modo === 'p' ? `<p>Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO} ${moc ? 'mociones' : 'proyectos'}: con menos, un 100 % no dice nada.</p>` : '',
+          moc && sin ? '<p>Sin las de saludo.</p>' : ''].join(''), 'Cómo se cuenta');
+        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString('es-PE')} ${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''} ${explica.b}</p>${explica.c}
           ${leyenda}<div class="barras">${top.map(barra).join('')}
           ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}</div>`;
         caja.querySelectorAll('[data-agr]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.agr === estado.agr));

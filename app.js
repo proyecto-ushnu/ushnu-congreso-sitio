@@ -1120,6 +1120,7 @@
       </ul>
       <p class="meta">Fuente: actas de asistencia y votación de la cámara · <a href="#/${d.c}/datos">datos y metodología</a></p>
       ${await comisionesDe(d, m)}
+      ${seccionParecidos(d, i)}
       ${titulo('h2', 'Bancada en cada periodo', '<p>Según la bancada impresa en cada acta; las fechas son las de la primera y la última acta con esa bancada.</p><p>La asistencia cuenta las licencias como no presentes. La coincidencia con su bancada compara su voto con la mayoría del resto de su bancada, solo en votaciones donde esa mayoría está definida.</p>')}
       <ol class="linea">${m.tramos.map((t) => `<li><span class="punto" style="background:${d.color[t.sigla] || '#ccc'}"></span> ${esc(nombreSigla(d, t.sigla))}: del ${fecha(t.desde)} al ${fecha(t.hasta)}</li>`).join('') || '<li>Sin registros.</li>'}</ol>
       <h2>Últimas votaciones</h2>${tablaVotos(d, i, vots.slice(-5).reverse())}
@@ -1592,6 +1593,137 @@
   document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (micro.el && !micro.el.hidden) cerrarMicro(true); else micro.alEscape?.(); });
   window.addEventListener('hashchange', () => { if (micro.el) { micro.el.hidden = true; micro.fijo = false; } });
 
+  // ---------- Pares similares y «Votan más parecido» ----------
+  // Coincidencia de un par = votos iguales / votaciones que ambos votaron (la misma similitud del mapa).
+  // Los niveles son porcentajes exactos: 2 de 3 y 4 de 6 empatan. Se muestran los tres primeros, con todos los empatados.
+  let paresMisma = false;  // interruptor «Incluir la misma bancada»: apagado al abrir (dentro de una bancada casi todo coincide)
+  let coordElegir = null;  // elige un parlamentario en el mapa montado (lo fija montarCoordenadas)
+  const NIVELES = 3;
+  const mismoNivel = (a, b) => a[0] * b[1] === b[0] * a[1];  // [iguales, comunes]
+  function primerosNiveles(items, ic) {  // ic(x) = [iguales, comunes]
+    const orden = items.slice().sort((a, b) => ic(b)[0] * ic(a)[1] - ic(a)[0] * ic(b)[1]);
+    const niveles = [];
+    for (const x of orden) {
+      const ult = niveles[niveles.length - 1];
+      if (ult && mismoNivel(ic(ult[0]), ic(x))) ult.push(x);
+      else if (niveles.length < NIVELES) niveles.push([x]);
+      else break;
+    }
+    return niveles;
+  }
+  const pctPar = ([ig, co], dec = 1) => `${String(Math.round((10 ** (dec + 2) * ig) / co) / 10 ** dec).replace('.', ',')} %`;
+  // Etiqueta de cada nivel: con un decimal; con dos si dos niveles distintos redondean igual (45/46 y 44/45 son 97,8 %).
+  const etiquetasNiveles = (fr) => { const uno = fr.map((f) => pctPar(f)); return fr.map((f, k) => (uno.filter((x) => x === uno[k]).length > 1 ? pctPar(f, 2) : uno[k])); };
+  const interruptorPares = (txt) => `<label class="interruptor"><input type="checkbox" data-pares-misma${paresMisma ? ' checked' : ''}> ${txt}</label>`;
+  const nomBancada = (d, w, i) => { const s = siglaEn(d, w.bancadas, i); return `<span class="punto" style="background:${d.color[s] || '#c8c8c8'}"></span>${esc(d.parlamentarios[i].nombre)} <span class="meta">(${esc(s || 'sin bancada')})</span>`; };
+  const rangoCompartidas = (cs) => { const a = Math.min(...cs), b = Math.max(...cs); return a === b ? `${a} votaciones compartidas` : `entre ${a} y ${b} votaciones compartidas`; };
+
+  function paresHtml(d, w) {
+    const otra = (i, j) => { const a = siglaEn(d, w.bancadas, i), b = siglaEn(d, w.bancadas, j); return a && b && a !== b; };
+    const lista = w.pares.lista.filter(([i, j]) => paresMisma || otra(i, j));
+    const niveles = primerosNiveles(lista, (p) => [p[2], p[3]]);
+    if (!niveles.length) return `<p class="meta">Ningún par comparte al menos ${w.pares.minimo} votaciones.</p>`;
+    const boton = (i) => `<button type="button" class="enlace" data-par="${i}">${nomBancada(d, w, i)}</button>`;
+    const etq = etiquetasNiveles(niveles.map((nv) => [nv[0][2], nv[0][3]]));
+    return `<ol class="pares">${niveles.map((nivel, k) => {
+      // Componentes del nivel: si están todos los pares posibles (en este modo), se muestran como un grupo.
+      const padre = {}, raiz = (x) => (padre[x] === undefined || padre[x] === x ? x : (padre[x] = raiz(padre[x])));
+      nivel.forEach(([i, j]) => { padre[raiz(i)] = raiz(j); });
+      const comp = {};
+      nivel.forEach((p) => { (comp[raiz(p[0])] = comp[raiz(p[0])] || []).push(p); });
+      const grupos = [], sueltos = [];
+      Object.values(comp).forEach((ps) => {
+        const gente = [...new Set(ps.flatMap((p) => [p[0], p[1]]))];
+        let posibles = 0;
+        gente.forEach((a, x) => gente.slice(x + 1).forEach((b) => { if (paresMisma || otra(a, b)) posibles++; }));
+        if (gente.length >= 3 && ps.length === posibles) {
+          const porS = {};
+          gente.forEach((i) => { const s = siglaEn(d, w.bancadas, i) || 'sin bancada'; porS[s] = (porS[s] || 0) + 1; });
+          const composicion = Object.entries(porS).map(([s, n]) => `${s} ${n}`).join(', ');
+          const que = paresMisma ? 'todos con todos' : 'todos con todos los de otra bancada';
+          grupos.push(`<li class="pares__grupo"><details><summary><b>${gente.length} parlamentarios</b> (${composicion}), ${que} · ${rangoCompartidas(ps.map((p) => p[3]))}</summary>
+            <ul class="pares__gente">${gente.sort((a, b) => d.parlamentarios[a].nombre.localeCompare(d.parlamentarios[b].nombre)).map((i) => `<li>${boton(i)}</li>`).join('')}</ul></details></li>`);
+          return;
+        }
+        sueltos.push(...ps);
+      });
+      // Primero los grupos; luego los pares con más votaciones compartidas (el mismo porcentaje con más votos es más evidencia).
+      const MAX = 8;
+      const orden = (ps) => ps.sort((a, b) => b[3] - a[3] || d.parlamentarios[a[0]].nombre.localeCompare(d.parlamentarios[b[0]].nombre));
+      const fila = ([i, j, , co]) => `<li>${boton(i)} y ${boton(j)} <span class="meta">· ${co} votaciones compartidas</span></li>`;
+      let bloques;
+      if (sueltos.length <= MAX) bloques = grupos.concat(orden(sueltos).map(fila));
+      else {
+        // Muchos empates: se resumen por combinación de bancadas, con quiénes participan y cuántos pares tiene cada uno.
+        const porCombo = {};
+        sueltos.forEach((p) => { const k = [siglaEn(d, w.bancadas, p[0]) || 'sin bancada', siglaEn(d, w.bancadas, p[1]) || 'sin bancada'].sort().join(' y '); (porCombo[k] = porCombo[k] || []).push(p); });
+        bloques = grupos.concat(Object.entries(porCombo).sort((a, b) => b[1].length - a[1].length).map(([k, ps]) => {
+          const cuenta = {};
+          ps.forEach(([i, j]) => { cuenta[i] = (cuenta[i] || 0) + 1; cuenta[j] = (cuenta[j] || 0) + 1; });
+          const gente = Object.keys(cuenta).map(Number).sort((a, b) => cuenta[b] - cuenta[a] || d.parlamentarios[a].nombre.localeCompare(d.parlamentarios[b].nombre));
+          const porS = {};
+          gente.forEach((i) => { const x = siglaEn(d, w.bancadas, i) || 'sin bancada'; porS[x] = (porS[x] || 0) + 1; });
+          const [s1, s2] = k.split(' y ');
+          const titulo = s1 === s2 ? `dentro de ${s1}` : k;
+          return `<li class="pares__combo"><details><summary><b>${ps.length} pares ${esc(titulo)}</b> (${gente.length} parlamentarios: ${Object.entries(porS).map(([x, n]) => `${n} de ${x}`).join(' y ')}) · ${rangoCompartidas(ps.map((p) => p[3]))}</summary>
+            <ul class="pares__gente">${gente.map((i) => `<li>${boton(i)} <span class="meta">· en ${cuenta[i]} pares</span></li>`).join('')}</ul>
+            <details><summary>Ver los ${ps.length} pares</summary><ul>${orden(ps).map(fila).join('')}</ul></details></details></li>`;
+        }));
+      }
+      const vistos = bloques.slice(0, MAX).join(''), resto = bloques.slice(MAX);
+      return `<li><p class="pares__nivel">${k + 1}.º · ${etq[k]} de coincidencia${nivel.length > 1 ? ` <span class="meta">(${nivel.length} pares empatados)</span>` : ''}</p>
+        <ul>${vistos}</ul>${resto.length ? `<details><summary>y ${resto.length} más</summary><ul>${resto.join('')}</ul></details>` : ''}</li>`;
+    }).join('')}</ol>`;
+  }
+
+  function seccionPares(d, w) {
+    if (!w.pares) return '';
+    return `<section class="pares-sec">${titulo('h2', 'Pares similares', `<p>Los pares de parlamentarios que más votaron igual en las ${w.votaciones} votaciones informativas del periodo. La <b>coincidencia</b> de un par es el porcentaje de votos iguales (Sí, No o Abstención) entre las votaciones que ambos votaron: la misma medida con la que se dibuja el mapa.</p><p>Solo entran los pares que compartieron al menos <b>${w.pares.minimo}</b> votaciones (la mitad de las del periodo), para que no ganen quienes coincidieron en tres o cuatro votos.</p><p>Se muestran los tres primeros niveles de coincidencia con <b>todos los empates</b>. Cuando en un nivel están todos los pares posibles de un grupo de parlamentarios, se muestra el grupo.</p><p>Por defecto solo cuentan los pares de bancadas distintas (bancada al ${fecha(w.referencia)}): dentro de una bancada casi todos votan igual. El interruptor incluye también a los de la misma bancada.</p><p>Votar igual no prueba un acuerdo entre ellos.</p>`)}
+      ${interruptorPares('Incluir pares de la misma bancada')}
+      <div id="pares-lista">${paresHtml(d, w)}</div></section>`;
+  }
+
+  function montarPares(d, w) {
+    const caja = document.getElementById('pares-lista');
+    if (!caja) return;
+    const caj = document.querySelector('[data-pares-misma]');
+    caj.addEventListener('change', () => { paresMisma = caj.checked; caja.innerHTML = paresHtml(d, w); });
+    caja.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-par]');
+      if (!b || !coordElegir) return;
+      document.getElementById('coord-lienzo')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      coordElegir(+b.dataset.par);
+    });
+  }
+
+  // Ficha: quienes votaron más parecido a este parlamentario en todo el periodo.
+  function parecidosHtml(d, w, i) {
+    const s = siglaEn(d, w.bancadas, i);
+    const lista = (w.parecidos[i] || []).filter(([j]) => paresMisma || (s && siglaEn(d, w.bancadas, j) && siglaEn(d, w.bancadas, j) !== s));
+    const niveles = primerosNiveles(lista, (x) => [x[1], x[2]]);
+    if (!niveles.length) return `<p class="meta">Nadie${paresMisma ? '' : ' de otra bancada'} compartió con este parlamentario al menos ${w.pares.minimo} votaciones informativas.</p>`;
+    const etq = etiquetasNiveles(niveles.map((nv) => [nv[0][1], nv[0][2]]));
+    return `<ol class="pares">${niveles.map((nivel, k) => {
+      const filas = nivel.sort((a, b) => d.parlamentarios[a[0]].nombre.localeCompare(d.parlamentarios[b[0]].nombre))
+        .map(([j, , co]) => `<li><a href="#/${d.c}/p/${d.parlamentarios[j].id}">${nomBancada(d, w, j)}</a> <span class="meta">· ${co} votaciones compartidas</span></li>`);
+      const MAX = 6;
+      return `<li><p class="pares__nivel">${k + 1}.º · ${etq[k]} de coincidencia${nivel.length > 1 ? ` <span class="meta">(${nivel.length} empatados)</span>` : ''}</p>
+        <ul>${filas.slice(0, MAX).join('')}</ul>${filas.length > MAX ? `<details><summary>y ${filas.length - MAX} más</summary><ul>${filas.slice(MAX).join('')}</ul></details>` : ''}</li>`;
+    }).join('')}</ol>`;
+  }
+
+  function seccionParecidos(d, i) {
+    const w = (d.alianzas || []).find((x) => x.id === 'todo');
+    if (!w || !w.parecidos) return '';
+    despues.push(() => {
+      const caja = document.getElementById('parecidos-lista'), caj = document.querySelector('[data-pares-misma]');
+      if (caja && caj) caj.addEventListener('change', () => { paresMisma = caj.checked; caja.innerHTML = parecidosHtml(d, w, i); });
+    });
+    return `${titulo('h2', 'Votan más parecido', `<p>Los parlamentarios que más votaron igual que este en las ${w.votaciones} votaciones informativas de todo el periodo (del ${fecha(w.desde)} al ${fecha(w.hasta)}). La <b>coincidencia</b> es el porcentaje de votos iguales (Sí, No o Abstención) entre las votaciones que ambos votaron, la misma medida de las <a href="#/${d.c}/mapa">coordenadas parlamentarias</a>.</p><p>Solo entran quienes compartieron al menos <b>${w.pares.minimo}</b> votaciones con él (la mitad de las del periodo). Se muestran los tres primeros niveles con todos los empates.</p><p>Por defecto solo cuentan los de otras bancadas (bancada al ${fecha(w.referencia)}); el interruptor incluye a los de su misma bancada.</p><p>Votar igual no prueba un acuerdo.</p>`)}
+      ${interruptorPares('Incluir a los de su misma bancada')}
+      <div id="parecidos-lista">${parecidosHtml(d, w, i)}</div>`;
+  }
+
   // ---------- Coordenadas parlamentarias ----------
 
   const coordSel = {};  // parlamentario seleccionado por cámara: sobrevive al cambio de vista y de método
@@ -1615,7 +1747,7 @@
         <details class="coord__acc"><summary>Lista de parlamentarios del mapa (${r.puntos.length})</summary><ul class="leyenda">${lista}</ul>
         ${fuera.length ? `<p class="meta">Fuera del mapa por no compartir al menos tres votaciones válidas con los demás: ${fuera.map((m) => esc(m.nombre)).join('; ')}.</p>` : ''}</details>
       </div></div>
-      <p class="meta">${ajuste}</p>`;
+      <p class="meta">${ajuste}</p>${seccionPares(d, w)}`;
   }
 
   function montarCoordenadas(d, w, metodo, dims) {
@@ -1694,6 +1826,8 @@
       seleccionar(i, p[0], p[1]);
     };
     document.querySelectorAll('[data-coord]').forEach((b) => b.addEventListener('click', () => desdeLista(+b.dataset.coord)));
+    coordElegir = (i) => { if (lugarDe[i] !== undefined) desdeLista(i); };
+    if (w.pares) montarPares(d, w);
     const reabrir = () => { const i = coordSel[d.c]; if (i !== undefined && lugarDe[i] !== undefined) { if (enLado()) { fijarLado(i); return; } vista.marcar(i); const p = vista.pantallaLugar(lugarDe[i]); if (p) abrir(microficha(d, i, ctx(i)), p[0], p[1], true, i); } };
 
     if (dims === '2') {

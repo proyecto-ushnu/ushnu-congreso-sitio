@@ -405,3 +405,21 @@ th.n .orden { flex-direction: row-reverse; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Pares similares (coordenadas) y «Votan más parecido» (ficha) */
+.interruptor { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; margin: 4px 0 10px; }
+.interruptor input { width: 34px; height: 18px; appearance: none; border-radius: 9px; background: var(--linea); position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+.interruptor input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
+.interruptor input:checked { background: var(--azul); }
+.interruptor input:checked::after { left: 18px; }
+.interruptor input:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.pares { list-style: none; padding: 0; margin: 0; }
+.pares > li { margin: 0 0 12px; }
+.pares__nivel { font-weight: 700; margin: 0 0 4px; }
+.pares ul { list-style: none; padding: 0 0 0 4px; margin: 0; }
+.pares ul li { margin: 3px 0; }
+.pares details summary { cursor: pointer; color: var(--azul); }
+.pares__gente { columns: 2; padding-left: 18px !important; }
+.pares .enlace { border: 0; background: none; padding: 0; font: inherit; color: var(--azul); cursor: pointer; text-align: left; }
+.pares .enlace:hover, .pares a:hover { box-shadow: inset 0 -2px 0 var(--amarillo); }
+.pares a { text-decoration: none; }

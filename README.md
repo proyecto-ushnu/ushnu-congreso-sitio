@@ -4,6 +4,8 @@ Página y datos de **https://congreso.proyecto-ushnu.org**: asistencia y votacio
 
 Este repositorio se actualiza solo, dos veces al día. No se edita a mano: lo genera el flujo de lectura de Ushnu.
 
+**Para cambiar el diseño o el código de la página** (`app.js`, `estilo.css`, `index.html`, `img/`), abre el PR en la carpeta `sitio/` del repositorio `proyecto-ushnu/ushnu-congreso-dimensiones`, no aquí: cada publicación copia esa carpeta sobre este repositorio (`rsync --delete`) y borra lo que se haya cambiado directamente en él. El rediseño de André Carrillo (PR #4 de este repositorio, 16 dic 2026) se trasladó allí para no perderlo.
+
 ## Datos
 
 - `datos/senado.json` y `datos/diputados.json`: parlamentarios, bancadas y, por cada llamado de asistencia o votación, su fecha, hora, asunto, totales impresos, documento y página de origen, y una letra por parlamentario (en el orden de `parlamentarios`): `S` sí, `N` no, `A` abstención, `R` sin respuesta, `P` presidencia, `p` presente, `a` ausente, `u` suspendido, `e` `o` `l` `v` `g` `c` `m` licencias (enfermedad, oficial, personal, viaje, sin goce, sesión de comisión, Mesa Directiva), `-` sin dato. La cadena `b` da la bancada impresa en esa fila (`A` = la primera de `siglas`, `B` la segunda…).

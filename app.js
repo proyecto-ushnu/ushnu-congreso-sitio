@@ -785,7 +785,9 @@
     if (x) {
       const exito = x.ultimo_exito_completo ?? (x.reutilizado ? '' : x.consultado);
       const intento = x.ultimo_intento || x.consultado;
-      partes.push(`agendas del SBSC y dictámenes de SPLEY: último intento el ${f(intento)}, última consulta completa ${exito ? 'el ' + f(exito) : 'desconocida'}`);
+      const inc = x.incremental;
+      partes.push(`agendas del SBSC y dictámenes de SPLEY: último intento el ${f(intento)}, última consulta completa ${exito ? 'el ' + f(exito) : 'desconocida'}` +
+        (inc && (inc.agendas_reutilizadas || inc.expedientes_reutilizados) ? ` (se pidió lo que podía haber cambiado: ${inc.agendas_pedidas} agenda${inc.agendas_pedidas === 1 ? '' : 's'} y ${inc.expedientes_pedidos} expediente${inc.expedientes_pedidos === 1 ? '' : 's'}; ${inc.agendas_reutilizadas + inc.expedientes_reutilizados} se tomaron de consultas anteriores)` : ''));
       const sinResp = [...(x.agendas_sin_respuesta || []).map((s) => `la agenda de la sesión ${s}`), ...(x.expedientes_sin_respuesta || []).map((n) => `el expediente de la proposición ${n}`)];
       if (x.reutilizado) av += `<p class="aviso-datos">La consulta al SBSC y SPLEY del ${f(intento)} fue parcial${x.motivo ? ' (no respondió)' : ''}${sinResp.length ? `: faltaron ${sinResp.slice(0, 8).join(', ')}${sinResp.length > 8 ? ` y ${sinResp.length - 8} más` : ''}` : ''}. Lo que faltó se muestra con lo obtenido en una consulta anterior.</p>`;
     }

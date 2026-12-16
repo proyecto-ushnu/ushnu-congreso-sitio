@@ -5,27 +5,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Congreso bicameral · Ushnu</title>
 <meta name="description" content="Votaciones y asistencia del Senado y la Cámara de Diputados del Perú (2026–2031), leídas de los documentos oficiales.">
-<link rel="stylesheet" href="estilo.css?v=20261215n">
+<link rel="stylesheet" href="estilo.css?v=20261216a">
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>
 </head>
 <body>
 <header class="cab">
   <div class="cab__in">
-    <a class="cab__marca" href="#/">USHNU <span>· Congreso bicameral</span></a>
+    <a class="cab__marca" href="#/">
+      <img class="cab__logo" src="img/logo.png" alt="Ushnu" width="48" height="32">
+      <span class="cab__marca-txt">
+        <strong>Ushnu</strong>
+        <span>CONGRESO BICAMERAL</span>
+      </span>
+    </a>
     <nav class="cab__nav" aria-label="Cámaras">
-      <a href="#/senado/analisis" data-cam="senado">Senado</a>
-      <a href="#/diputados/analisis" data-cam="diputados">Diputados</a>
+      <div class="cab__camaras">
+        <a href="#/senado" data-cam="senado">Senado</a>
+        <a href="#/diputados" data-cam="diputados">Diputados</a>
+      </div>
     </nav>
+    <nav class="sub" id="sub" aria-label="Secciones" hidden></nav>
+    <div class="cab__acciones">
+      <div class="cab__buscar">
+        <button type="button" class="cab__buscar-btn" id="btn-buscar" aria-label="Buscar en todo el Congreso" aria-expanded="false" aria-controls="panel-buscar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <div class="cab__buscar-panel" id="panel-buscar" hidden>
+          <input type="search" id="buscar-global" placeholder="Buscar persona, votación, proyecto o moción" aria-label="Buscar en todo el Congreso" aria-controls="bus-global" aria-expanded="false" autocomplete="off">
+          <div class="bus" id="bus-global" role="region" aria-label="Resultados de la búsqueda" aria-live="polite" hidden></div>
+        </div>
+      </div>
+    </div>
   </div>
-  <nav class="sub" id="sub" aria-label="Secciones" hidden></nav>
 </header>
-<main id="app" tabindex="-1"><p class="cargando">Cargando…</p></main>
+<div class="marco">
+  <main id="app" tabindex="-1"><p class="cargando">Cargando…</p></main>
+</div>
 <footer class="pie">
   <p>Datos leídos de las actas de asistencia y votación que publican el <a href="https://senado.congreso.gob.pe">Senado</a> y la <a href="https://diputados.congreso.gob.pe">Cámara de Diputados</a>, de los proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">sistema SPLEY</a> y de las mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. Cada votación enlaza a la página del documento de donde sale. Mientras no hay versión aprobada con texto, se usa la provisional.</p>
   <p id="pie-act"></p>
   <p>Datos con licencia <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a>: puedes reutilizarlos citando a Ushnu. <a href="https://github.com/proyecto-ushnu/ushnu-congreso-datos">Descargar los datos</a>.</p>
+  <p>Sobre los datos y cómo se leen: <a href="#/senado/datos">Senado</a> · <a href="#/diputados/datos">Cámara de Diputados</a>.</p>
   <p>Un proyecto de <a href="https://proyecto-ushnu.org">Ushnu · Pensando el Perú</a>.</p>
 </footer>
-<script src="app.js?v=20261215r"></script>
+<script src="app.js?v=20261216a"></script>
 </body>
 </html>

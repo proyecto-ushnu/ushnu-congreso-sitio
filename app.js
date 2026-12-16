@@ -213,7 +213,6 @@
 
   // Ruta de navegación (›): enlace a cada nivel; el último se muestra como página actual.
   const ruta = (partes) => `<nav class="migas" aria-label="Ruta de navegación">${partes.map(([h, t], k) => `${k ? '<span class="migas__sep" aria-hidden="true">›</span>' : ''}${h ? `<a href="${h}">${t}</a>` : `<span aria-current="page">${t}</span>`}`).join('')}</nav>`;
-  const tabsMapa = (c, comp) => `<nav class="pestanas" aria-label="Mapa político"><a href="#/${c}/mapa"${comp ? '' : ' aria-current="page"'}>Coordenadas</a><a href="#/${c}/mapa/composicion"${comp ? ' aria-current="page"' : ''}>Composición</a></nav>`;
   const migas = (c, seccion, actual) => {
     if (!c) return '';
     const p = [['#/', 'Inicio']];
@@ -381,11 +380,10 @@
       </div>`;
   }
 
-  async function resumen(c) {
-    const htmlMapa = (await mapa(c)).replace(/^[\s\S]*?<\/h1>/, '').replace(/<nav class="pestanas"[\s\S]*?<\/nav>/, '');
+  async function resumen(c, wid, vistaCoord) {
     return `${migas(c)}
       <h1>${CAMARAS[c]}: Análisis</h1>
-      ${htmlMapa}`;
+      ${await mapa(c, wid, vistaCoord)}`;
   }
 
   async function sesiones(c) {
@@ -709,7 +707,7 @@
     const k = n !== undefined && tramos[+n] ? +n : tramos.length - 1;
     const t = tramos[k], antes = tramos[k - 1];
     const cambios = antes ? d.parlamentarios.map((m, i) => [m, d.sigla(antes.e, i), d.sigla(t.e, i)]).filter(([, x, y]) => x && y && x !== y) : [];
-    const lista = tramos.map((x, j) => `<li>${j === k ? '<b>' : `<a href="#/${c}/mapa/composicion/${j}">`}${rango(x)[0].toUpperCase() + rango(x).slice(1)}${j === k ? '</b>' : '</a>'} <span class="meta">· ${x.fechas.size} ${x.fechas.size === 1 ? 'sesión' : 'sesiones'}${j === tramos.length - 1 ? ' · composición actual' : ''}</span></li>`).join('');
+    const lista = tramos.map((x, j) => `<li>${j === k ? '<b>' : `<a href="#/${c}/composicion/${j}">`}${rango(x)[0].toUpperCase() + rango(x).slice(1)}${j === k ? '</b>' : '</a>'} <span class="meta">· ${x.fechas.size} ${x.fechas.size === 1 ? 'sesión' : 'sesiones'}${j === tramos.length - 1 ? ' · composición actual' : ''}</span></li>`).join('');
     return `${migas(c, ['parlamentarios', 'Parlamentarios'], 'Composición')}
       <h1>${CAMARAS[c]}: Composición</h1>
       <h2>Composición por tramos</h2>
@@ -718,7 +716,7 @@
       <h3>${rango(t)[0].toUpperCase() + rango(t).slice(1)}</h3>
       ${hemiciclo(d, t.e, 'bancada')}
       ${antes ? `<h3>Qué cambió respecto del tramo anterior</h3><ul class="lista">${cambios.map(([m, x, y]) => `<li><a href="#/${c}/p/${m.id}">${esc(m.nombre)}</a>: de ${x} a ${y}</li>`).join('')}</ul>` : ''}
-      <p class="meta"><a href="#/${c}/parlamentarios">Ver la tabla de parlamentarios y bancadas</a> · <a href="#/${c}/mapa">Coordenadas parlamentarias</a>.</p>`;
+      <p class="meta"><a href="#/${c}/parlamentarios">Ver la tabla de parlamentarios y bancadas</a> · <a href="#/${c}/analisis">Coordenadas parlamentarias</a>.</p>`;
   }
 
   async function vistaTodos(c, d) {
@@ -929,7 +927,7 @@
       const met = metodo === 'pca' ? 'pca' : 'mds', dims = dimsTxt === '3d' ? '3' : '2';
       const ruta = (mv, dv) => `#/${c}/comisiones/${com.id}/${mv}-${dv}d`;
       despues.push(() => montarCoordenadas(d, w, met, dims));
-      mapa = `${titulo('h3', 'Coordenadas', '<p>Igual que las coordenadas parlamentarias de la cámara (ver el <a href="#/' + c + '/mapa">mapa político</a>), solo con las votaciones elegibles de esta comisión. Cada punto es un parlamentario; estar cerca significa votar parecido.</p>')}
+      mapa = `${titulo('h3', 'Coordenadas', '<p>Igual que las coordenadas parlamentarias de la cámara (ver el <a href="#/' + c + '/analisis">análisis parlamentario</a>), solo con las votaciones elegibles de esta comisión. Cada punto es un parlamentario; estar cerca significa votar parecido.</p>')}
         <div class="controles"><div class="botones" role="group" aria-label="Método">${[['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(k, dims)}" aria-current="${k === met}">${t}</a>`).join('')}</div>
         <div class="botones" role="group" aria-label="Dimensiones">${[['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(met, k)}" aria-current="${k === dims}">${t}</a>`).join('')}</div>
         <div class="zoom" role="group" aria-label="Acercar o alejar"><button type="button" data-cam3="mas" aria-label="Acercar">+</button><button type="button" data-cam3="menos" aria-label="Alejar">−</button><button type="button" data-cam3="reset" aria-label="Restablecer vista">⟲</button></div></div>
@@ -1461,7 +1459,7 @@
         <h3>Asistencia</h3><p>Presente, ausente o con licencia en cada pase de lista. Las constancias de asistencia del acta cuentan como presente. Las licencias cuentan como no presentes en el porcentaje y se muestran aparte. No cuentan la Junta Preparatoria ni la sesión de instalación.</p>
         <h3>Votaciones</h3><p>Sí, No, Abstención, sin respuesta, ausente o licencia. Los votos consolidan el registro electrónico y las constancias nominales de voto del acta o del reporte.</p>
       </div><div>
-        <h3>Coincidencia y mapa</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Mapa político</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se usan los meses con al menos 15.</p>
+        <h3>Coincidencia y coordenadas</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Coordenadas parlamentarias</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se usan los meses con al menos 15.</p>
         <h3>Iniciativas</h3><p>Proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> y mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. El tipo del proyecto es una clasificación indicativa del título. La bancada proponente es la actual, no necesariamente la que tenía al presentar la iniciativa.</p>
         <h3>Visitas</h3><p>Ingresos registrados en el <a href="https://wb2server.congreso.gob.pe/regvisitastransparencia/">registro de visitas del Congreso</a>: el edificio y la persona o unidad visitada. No dicen qué se trató ni prueban influencia. Las variantes de una misma entidad se unen; los visitantes homónimos se suman.</p>
       </div></div>
@@ -1471,7 +1469,7 @@
       <p class="meta">Los datos se actualizan dos veces al día · <a href="datos/${c}.json">Descargar los datos de ${CAMARAS[c]} (JSON)</a></p>`;
   }
 
-  // ---------- Asistencia y mapa político ----------
+  // ---------- Asistencia y coordenadas parlamentarias ----------
 
   const pctN = (x) => Math.round(100 * x) + ' %';
   // Mayoría S/N/A de una bancada en una votación (con todos sus miembros).
@@ -1720,7 +1718,7 @@
       const caja = document.getElementById('parecidos-lista'), caj = document.querySelector('[data-pares-misma]');
       if (caja && caj) caj.addEventListener('change', () => { paresMisma = caj.checked; caja.innerHTML = parecidosHtml(d, w, i); });
     });
-    return `${titulo('h2', 'Votan más parecido', `<p>Los parlamentarios que más votaron igual que este en las ${w.votaciones} votaciones informativas de todo el periodo (del ${fecha(w.desde)} al ${fecha(w.hasta)}). La <b>coincidencia</b> es el porcentaje de votos iguales (Sí, No o Abstención) entre las votaciones que ambos votaron, la misma medida de las <a href="#/${d.c}/mapa">coordenadas parlamentarias</a>.</p><p>Solo entran quienes compartieron al menos <b>${w.pares.minimo}</b> votaciones con él (la mitad de las del periodo). Se muestran los tres primeros niveles con todos los empates.</p><p>Por defecto solo cuentan los de otras bancadas (bancada al ${fecha(w.referencia)}); el interruptor incluye a los de su misma bancada.</p><p>Votar igual no prueba un acuerdo.</p>`)}
+    return `${titulo('h2', 'Votan más parecido', `<p>Los parlamentarios que más votaron igual que este en las ${w.votaciones} votaciones informativas de todo el periodo (del ${fecha(w.desde)} al ${fecha(w.hasta)}). La <b>coincidencia</b> es el porcentaje de votos iguales (Sí, No o Abstención) entre las votaciones que ambos votaron, la misma medida de las <a href="#/${d.c}/analisis">coordenadas parlamentarias</a>.</p><p>Solo entran quienes compartieron al menos <b>${w.pares.minimo}</b> votaciones con él (la mitad de las del periodo). Se muestran los tres primeros niveles con todos los empates.</p><p>Por defecto solo cuentan los de otras bancadas (bancada al ${fecha(w.referencia)}); el interruptor incluye a los de su misma bancada.</p><p>Votar igual no prueba un acuerdo.</p>`)}
       ${interruptorPares('Incluir a los de su misma bancada')}
       <div id="parecidos-lista">${parecidosHtml(d, w, i)}</div>`;
   }
@@ -2177,15 +2175,12 @@
     const met = metodo === 'pca' ? 'pca' : 'mds', dims = dimsTxt === '3d' ? '3' : '2';
     const vots = w ? d.votaciones.filter((e) => e.info && e.fecha >= w.desde && e.fecha <= w.hasta) : [];
     const co = coincidencias(d, vots);
-    const ruta = (wv, mv, dv) => `#/${c}/mapa/${wv}/${mv}-${dv}d`;
+    const ruta = (wv, mv, dv) => `#/${c}/analisis/${wv}/${mv}-${dv}d`;
     const selector = ws.map((x) => `<a class="boton" href="${ruta(x.id, met, dims)}" aria-current="${x === w}">${x.etiqueta}</a>`).join('');
     const selMet = [['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, k, dims)}" aria-current="${k === met}">${t}</a>`).join('');
     const selDim = [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
     if (w) despues.push(() => montarCoordenadas(d, w, met, dims));
-    return `${migas(c, ['mapa', 'Mapa político'])}
-      <h1>${CAMARAS[c]}: Mapa político</h1>
-      ${tabsMapa(c, false)}
-      <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
+    return `<p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 15.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
         <p><b>PCA</b> (componentes principales) se aplica a la matriz de distancias; ahí sí se informa la varianza explicada acumulada de las componentes visibles.</p>
@@ -2356,10 +2351,13 @@
     const [c, sec = '', arg, modo, extra] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     document.querySelectorAll('[data-cam]').forEach((a) => a.classList.toggle('activo', a.dataset.cam === c));
     const cam = CAMARAS[c] ? c : '';
-    const seccion = { sesion: 'votaciones', v: 'votaciones', p: 'parlamentarios', bancadas: 'parlamentarios', composicion: 'mapa', estado: 'datos', proyectos: 'iniciativas', mociones: 'iniciativas', analisis: 'mapa' }[sec] ?? sec;
-    const secActiva = ['parlamentarios', 'bancadas'].includes(sec) && arg === 'composicion' ? 'mapa' : seccion;
+    const seccion = { sesion: 'votaciones', v: 'votaciones', p: 'parlamentarios', bancadas: 'parlamentarios', estado: 'datos', proyectos: 'iniciativas', mociones: 'iniciativas' }[sec] ?? sec;
+    const legacyComp = ((sec === 'parlamentarios' || sec === 'bancadas') || sec === 'mapa' || sec === 'analisis') && arg === 'composicion';
+    const esComp = sec === 'composicion' || legacyComp;
+    const esAnalisis = !esComp && (sec === '' || sec === 'analisis' || sec === 'mapa');
+    const secActiva = esComp ? 'composicion' : esAnalisis ? '' : seccion;
     subnav(cam, secActiva);
-    enlacesCamara(cam && !['sesion', 'v', 'p'].includes(sec) ? seccion : '');
+    enlacesCamara(cam && !['sesion', 'v', 'p'].includes(sec) ? (esComp ? 'composicion' : esAnalisis ? '' : seccion) : '');
     let html;
     try {
       if (!c) html = await inicio();
@@ -2370,18 +2368,15 @@
       else if (sec === 'sesion') html = await sesion(c, arg);
       else if (sec === 'v') html = await evento(c, arg, modo);
       else if (sec === 'asistencia') html = await asistencia(c);
-      else if ((sec === 'parlamentarios' || sec === 'bancadas') && arg === 'composicion') html = await composicion(c, modo);
+      else if (esComp) html = await composicion(c, sec === 'composicion' ? arg : modo);
       else if (sec === 'parlamentarios' || sec === 'bancadas') html = await parlamentarios(c, arg, modo);
-      else if (sec === 'composicion') html = await composicion(c, arg);
       else if (sec === 'p') html = await parlamentario(c, arg, modo);
       else if (sec === 'datos' || sec === 'estado') html = await datos(c);
       else if (sec === 'iniciativas') html = await iniciativas(c, arg, modo);
       else if (sec === 'proyectos') html = await iniciativas(c, 'proyectos');
       else if (sec === 'mociones') html = await iniciativas(c, 'mociones');
       else if (sec === 'comisiones') html = await comisiones(c, arg, modo, extra);
-      else if (sec === 'composicion') html = await composicion(c, arg);
-      else if ((sec === 'mapa' || sec === 'analisis') && arg === 'composicion') html = await composicion(c, modo);
-      else if (sec === 'mapa' || sec === 'analisis') html = await mapa(c, arg, modo);
+      else if (sec === 'analisis' || sec === 'mapa') html = await resumen(c, arg, modo);
       else if (sec === 'visitas') html = await visitasVista(c, arg, modo);
       else html = noHay();
     } catch (err) {

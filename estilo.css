@@ -123,7 +123,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .tarjeta .leyenda { columns: 2; font-size: .88rem; }
 summary { cursor: pointer; margin-top: 1.4em; }
 h1.asunto { font-size: 1.08rem; line-height: 1.45; font-weight: 650; }
-.etq-mapa { font: 700 13px system-ui, sans-serif; fill: var(--tinta); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.etq-mapa { font: 700 13px system-ui, sans-serif; fill: var(--tinta); paint-order: stroke; stroke: #fff; stroke-width: 4px; pointer-events: none; }  /* no roba el clic al punto de debajo */
 .eje { font: 12px system-ui, sans-serif; fill: var(--gris); }
 .matriz { width: auto; }
 .matriz td.celda { min-width: 64px; text-align: center; white-space: nowrap; }

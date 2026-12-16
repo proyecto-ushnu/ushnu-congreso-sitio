@@ -1508,8 +1508,17 @@
     return `<div class="micro__cab">${avatar(m, 56)}<div><p class="micro__nom">${esc(m.nombre)}</p>
       <p class="meta">${CAMARAS[d.c]} · ${esc(m.representa || m.distrito)}</p></div></div>
       <p><span class="punto" style="background:${d.color[sHist] || '#ccc'}"></span> ${esc(nombreSigla(d, sHist))} <span class="meta">al ${fecha(ctx.fecha)}</span></p>${actual}
-      <p class="meta">${ctx.validos} votos válidos (Sí, No o Abstención) de ${ctx.votaciones} votaciones informativas usadas en este mapa</p>
+      <p class="meta">${ctx.validos} votos válidos (Sí, No o Abstención) de ${ctx.votaciones} votaciones informativas usadas en este mapa</p>${juntosHtml(d, ctx)}
       <p><a href="#/${d.c}/p/${m.id}">Ver ficha</a></p>`;
+  }
+
+  // Quienes ocupan exactamente el mismo lugar del mapa (votaron igual en todas las votaciones que compartieron):
+  // sus puntos se dibujan uno encima del otro y solo se ve el color del de arriba.
+  function juntosHtml(d, ctx) {
+    if (!ctx.juntos || !ctx.juntos.length) return '';
+    const sig = (j) => { const b = ctx.bancadas[j]; return b === '-' ? '' : d.siglas[b.charCodeAt(0) - 65].sigla; };
+    const nombres = ctx.juntos.map((j) => `${esc(d.parlamentarios[j].nombre)} (${esc(nombreSigla(d, sig(j)))})`).join('; ');
+    return `<p class="meta">En el mismo lugar del mapa: ${nombres}. Los puntos se superponen y solo se ve el de arriba; el seleccionado se pone delante.</p>`;
   }
 
   const micro = { el: null, fijo: false, i: null, tPosar: 0, tSalir: 0, html: null, ancla: null };
@@ -1576,7 +1585,12 @@
     const caja = document.getElementById('coord-lienzo');
     if (!caja) return;
     const r = w.metodos[metodo][dims];
-    const ctx = (i) => ({ fecha: w.referencia, letra: w.bancadas[i], validos: w.validos[i], votaciones: w.votaciones });
+    // Puntos con las mismas coordenadas publicadas: se tapan entre sí (p. ej., dos senadores que votaron igual).
+    const lugar = (p) => p.slice(1).join(',');
+    const porLugar = {};
+    r.puntos.forEach((p) => { (porLugar[lugar(p)] = porLugar[lugar(p)] || []).push(p[0]); });
+    const juntos = Object.fromEntries(r.puntos.map((p) => [p[0], porLugar[lugar(p)].filter((j) => j !== p[0])]));
+    const ctx = (i) => ({ fecha: w.referencia, letra: w.bancadas[i], validos: w.validos[i], votaciones: w.votaciones, juntos: juntos[i], bancadas: w.bancadas });
     r.puntos.forEach(([i]) => foto(d.parlamentarios[i].foto));  // miniaturas (~5 KB) precargadas: la microficha sale con foto
     const colorDe = (i) => { const b = w.bancadas[i]; return b === '-' ? '#c8c8c8' : d.siglas[b.charCodeAt(0) - 65].color; };
     let vista = null;
@@ -1651,7 +1665,11 @@
       const restablecer = () => { z.k = 1; z.x0 = 0; z.y0 = 0; colocar(); };
       const enLienzo = (ev) => { const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y]; };
       vista = {
-        marcar(i) { marcado = i; const n = i === null ? null : nodo(i); sel.setAttribute('visibility', n ? 'visible' : 'hidden'); if (n) { sel.setAttribute('cx', n.getAttribute('cx')); sel.setAttribute('cy', n.getAttribute('cy')); } },
+        marcar(i) {
+          marcado = i; const n = i === null ? null : nodo(i); sel.setAttribute('visibility', n ? 'visible' : 'hidden');
+          // El seleccionado va al final del grupo: en SVG se pinta encima y no lo tapa otro punto en el mismo lugar.
+          if (n) { if (n.nextSibling) n.parentNode.appendChild(n); sel.setAttribute('cx', n.getAttribute('cx')); sel.setAttribute('cy', n.getAttribute('cy')); }
+        },
         pantalla(i) { const n = nodo(i); if (!n) return null; const b = n.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; },
         restablecer, acercar: (f) => acercar(1 / f),
       };
@@ -1693,7 +1711,7 @@
       return;
     }
     caja.innerHTML = '<p class="meta">Cargando la vista 3D…</p>';
-    import('./coord3d.js?v=20261212c').then(({ montar }) => {
+    import('./coord3d.js?v=20261216a').then(({ montar }) => {
       if (!caja.isConnected) return;
       caja.innerHTML = '';
       const v3 = montar(caja, r.puntos.map(([i, x, y, z]) => ({ i, x, y, z })), {

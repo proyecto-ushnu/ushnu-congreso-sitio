@@ -106,6 +106,8 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     const m = mallas.find((x) => x.userData.i === i);
     anillo.visible = !!m;
     if (m) anillo.position.copy(m.position);
+    // Dos esferas en el mismo lugar se tapan; la seleccionada, un poco mayor, queda por fuera y se ve su color.
+    mallas.forEach((x) => x.scale.setScalar(x === m ? 1.15 : 1));
   }
   function pantalla(i) {
     const m = mallas.find((x) => x.userData.i === i);

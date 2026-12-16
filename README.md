@@ -20,7 +20,7 @@ Este repositorio se actualiza solo, dos veces al día. No se edita a mano: lo ge
 | Ficha, foto y biografía | `senado.congreso.gob.pe/wp-json/wp/v2/senador`, `diputados…/diputado` y la página de cada integrante | la biografía es declarada; solo 8 de 190 la tienen |
 | Comisiones y cargos | `…/{senador\|diputado}/{slug}/sobre-el-integrante/cargos/` | se lee en cada actualización |
 | Proyectos de ley y roles | SPLEY, `api.congreso.gob.pe/spley-portal-service` (`lista-con-filtro` con `congresistaId` y `tipoFirmanteId`) | el expediente (articulado, firmantes) exige un código que genera la página: no se usa |
-| Personal de despachos | Portal de Transparencia Estándar, entidad 16, sección Personal | ingreso bruto mensual reportado; desde agosto de 2026, diciembre de 2026 aún no publicado |
+| Personal de despachos | Portal de Transparencia Estándar, entidad 16, sección Personal | ingreso bruto mensual reportado; noviembre y diciembre de 2026 aún no publicados |
 | Visitas | `wb2server.congreso.gob.pe/regvisitastransparencia/` | registro de ingresos; desde el 27 de julio de 2026 |
 
 No se usa código ni diseño de otros proyectos. `unimauro/congreso-abierto-peru` (AGPL-3.0) sirvió solo como referencia de qué fuentes existen.

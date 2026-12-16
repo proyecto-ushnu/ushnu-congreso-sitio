@@ -1507,20 +1507,55 @@
     const m = d.parlamentarios[i];
     const sHist = ctx.letra && ctx.letra !== '-' ? d.siglas[ctx.letra.charCodeAt(0) - 65].sigla : '';
     const actual = m.bancada !== sHist ? `<p class="meta">Bancada actual: ${esc(nombreSigla(d, m.bancada))} <span class="etq">actual, no la del mapa</span></p>` : '';
-    return `<div class="micro__cab">${avatar(m, 56)}<div><p class="micro__nom">${esc(m.nombre)}</p>
+    return `<div class="micro__cab">${avatar(m, 56)}<div><p class="micro__nom"><a href="#/${d.c}/p/${m.id}">${esc(m.nombre)}</a></p>
       <p class="meta">${CAMARAS[d.c]} · ${esc(m.representa || m.distrito)}</p></div></div>
       <p><span class="punto" style="background:${d.color[sHist] || '#ccc'}"></span> ${esc(nombreSigla(d, sHist))} <span class="meta">al ${fecha(ctx.fecha)}</span></p>${actual}
       <p class="meta">${ctx.validos} votos válidos (Sí, No o Abstención) de ${ctx.votaciones} votaciones informativas usadas en este mapa</p>${juntosHtml(d, ctx)}
       <p><a href="#/${d.c}/p/${m.id}">Ver ficha</a></p>`;
   }
 
-  // Quienes ocupan exactamente el mismo lugar del mapa (votaron igual en todas las votaciones que compartieron):
-  // sus puntos se dibujan uno encima del otro y solo se ve el color del de arriba.
+  // Quienes ocupan exactamente el mismo lugar del mapa comparten un punto (con gajos por bancada y un número).
+  const siglaEn = (d, bancadas, j) => (bancadas[j] === '-' ? '' : d.siglas[bancadas.charCodeAt(j) - 65].sigla);
   function juntosHtml(d, ctx) {
     if (!ctx.juntos || !ctx.juntos.length) return '';
-    const sig = (j) => { const b = ctx.bancadas[j]; return b === '-' ? '' : d.siglas[b.charCodeAt(0) - 65].sigla; };
-    const nombres = ctx.juntos.map((j) => `${esc(d.parlamentarios[j].nombre)} (${esc(nombreSigla(d, sig(j)))})`).join('; ');
-    return `<p class="meta">En el mismo lugar del mapa: ${nombres}. Los puntos se superponen y solo se ve el de arriba; el seleccionado se pone delante.</p>`;
+    const n = ctx.juntos.length;
+    if (n > 3) return `<p class="meta">Comparte su lugar del mapa con ${n} parlamentarios más. <button type="button" class="enlace" data-grupo="${ctx.lugar}">Ver el grupo</button></p>`;
+    const nombres = ctx.juntos.map((j) => `<button type="button" class="enlace" data-sel="${j}">${esc(d.parlamentarios[j].nombre)}</button> (${esc(nombreSigla(d, siglaEn(d, ctx.bancadas, j)))})`).join('; ');
+    return `<p class="meta">En el mismo lugar del mapa: ${nombres}.</p>`;
+  }
+
+  // Votaciones informativas de una ventana del Pleno, con el mismo filtro que alianzas.py; null si no cuadran
+  // con las que usó el mapa (así no se afirma nada sobre votos que no son los del mapa).
+  const votosDeVentana = new WeakMap();
+  function votosVentana(d, w) {
+    if (votosDeVentana.has(w)) return votosDeVentana.get(w);
+    let v = null;
+    if ((d.alianzas || []).includes(w) && w.desde && w.hasta) {  // solo ventanas del Pleno (no las de una comisión)
+      v = d.votaciones.filter((e) => ['ok', 'conciliado'].includes(e.estado) && e.fecha >= w.desde && e.fecha <= w.hasta
+        && new Set([...e.v].filter((c) => 'SNA'.includes(c))).size >= 2);
+      if (v.length !== w.votaciones) v = null;
+    }
+    votosDeVentana.set(w, v);
+    return v;
+  }
+
+  // Tarjeta de un lugar compartido: quiénes son, por bancada, y en cuántas votaciones coinciden.
+  function grupoHtml(d, w, ids) {
+    const vots = votosVentana(d, w);
+    let coinciden = 'Tienen las mismas coordenadas en este mapa.';
+    if (vots) {
+      const comunes = vots.filter((e) => ids.every((i) => 'SNA'.includes(e.v[i])));
+      const iguales = comunes.every((e) => ids.every((i) => e.v[i] === e.v[ids[0]]));
+      if (iguales) coinciden = `Votaron igual en ${comunes.length === 1 ? 'la única votación informativa' : `las ${comunes.length} votaciones informativas`} que votaron ${ids.length === 2 ? 'los dos' : 'todos'} (de ${w.votaciones} del periodo).`;
+    }
+    const porS = {};
+    ids.forEach((i) => { const s = siglaEn(d, w.bancadas, i); (porS[s] = porS[s] || []).push(i); });
+    const filas = Object.entries(porS).map(([s, gente]) => `<li><span class="punto" style="background:${d.color[s] || '#c8c8c8'}"></span> <b>${esc(nombreSigla(d, s))}</b> (${gente.length})
+      <ul>${gente.map((i) => `<li><button type="button" class="enlace" data-sel="${i}">${esc(d.parlamentarios[i].nombre)}</button> <span class="meta">· ${w.validos[i]} votos válidos</span></li>`).join('')}</ul></li>`).join('');
+    return `<p class="micro__nom">${ids.length} parlamentarios en el mismo lugar</p>
+      <p class="meta">${coinciden} Por eso el mapa los dibuja en un solo punto.</p>
+      <ul class="micro__grupo">${filas}</ul>
+      <p class="meta">Bancada al ${fecha(w.referencia)}. Elige un nombre para ver su tarjeta.</p>`;
   }
 
   const micro = { el: null, fijo: false, i: null, tPosar: 0, tSalir: 0, html: null, ancla: null };
@@ -1587,73 +1622,119 @@
     const caja = document.getElementById('coord-lienzo');
     if (!caja) return;
     const r = w.metodos[metodo][dims];
-    // Puntos con las mismas coordenadas publicadas: se tapan entre sí (p. ej., dos senadores que votaron igual).
-    const lugar = (p) => p.slice(1).join(',');
-    const porLugar = {};
-    r.puntos.forEach((p) => { (porLugar[lugar(p)] = porLugar[lugar(p)] || []).push(p[0]); });
-    const juntos = Object.fromEntries(r.puntos.map((p) => [p[0], porLugar[lugar(p)].filter((j) => j !== p[0])]));
-    const ctx = (i) => ({ fecha: w.referencia, letra: w.bancadas[i], validos: w.validos[i], votaciones: w.votaciones, juntos: juntos[i], bancadas: w.bancadas });
+    const siglaDe = (i) => { const b = w.bancadas[i]; return b === '-' ? '' : d.siglas[b.charCodeAt(0) - 65].sigla; };
+    const colorDe = (i) => d.color[siglaDe(i)] || '#c8c8c8';
+    // Lugares del mapa: quienes tienen las mismas coordenadas publicadas comparten un solo punto, partido en
+    // gajos por bancada y con el número de parlamentarios (antes uno tapaba al otro y se veía otro color).
+    const lugares = [], porClave = {}, lugarDe = {};
+    r.puntos.forEach((p) => {
+      const clave = p.slice(1).join(',');
+      let L = porClave[clave];
+      if (!L) { L = porClave[clave] = { k: lugares.length, x: p[1], y: p[2], z: p[3], ids: [] }; lugares.push(L); }
+      L.ids.push(p[0]); lugarDe[p[0]] = L.k;
+    });
+    const orden = d.siglas.map((s) => s.sigla).concat(['']);
+    lugares.forEach((L) => {
+      L.ids.sort((a, b) => (orden.indexOf(siglaDe(a)) - orden.indexOf(siglaDe(b))) || d.parlamentarios[a].nombre.localeCompare(d.parlamentarios[b].nombre));
+      const n = {};
+      L.ids.forEach((i) => { n[siglaDe(i)] = (n[siglaDe(i)] || 0) + 1; });
+      L.gajos = orden.filter((s) => n[s]).map((s) => [d.color[s] || '#c8c8c8', n[s], s]);
+    });
+    const ctx = (i) => ({ fecha: w.referencia, letra: w.bancadas[i], validos: w.validos[i], votaciones: w.votaciones, juntos: lugares[lugarDe[i]].ids.filter((j) => j !== i), lugar: lugarDe[i], bancadas: w.bancadas });
     r.puntos.forEach(([i]) => foto(d.parlamentarios[i].foto));  // miniaturas (~5 KB) precargadas: la microficha sale con foto
-    const colorDe = (i) => { const b = w.bancadas[i]; return b === '-' ? '#c8c8c8' : d.siglas[b.charCodeAt(0) - 65].color; };
+    const grupo = (k) => grupoHtml(d, w, lugares[k].ids);
     let vista = null;
-    const posar = (i, x, y) => {
+    // Botones dentro de las tarjetas: un nombre abre su tarjeta; «ver el grupo», la del lugar compartido.
+    const cablear = (el) => {
+      el.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => desdeLista(+b.dataset.sel)));
+      el.querySelectorAll('[data-grupo]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.grupo, p = vista.pantallaLugar(k); seleccionarGrupo(k, p[0], p[1]); }));
+    };
+    const abrir = (html, x, y, fijo, id) => { abrirMicro(html, x, y, fijo, id); cablear(micro.el); };
+    const posar = (k, x, y) => {
       clearTimeout(micro.tSalir); clearTimeout(micro.tPosar);
       if (micro.fijo) return;
-      micro.tPosar = setTimeout(() => abrirMicro(microficha(d, i, ctx(i)), x, y, false, i), 600);
+      const L = lugares[k];
+      micro.tPosar = setTimeout(() => (L.ids.length > 1 ? abrir(grupo(k), x, y, false, 'g' + k) : abrir(microficha(d, L.ids[0], ctx(L.ids[0])), x, y, false, L.ids[0])), 600);
     };
     const salir = () => { clearTimeout(micro.tPosar); if (!micro.fijo) micro.tSalir = setTimeout(() => cerrarMicro(), 300); };
     const seleccionar = (i, x, y) => {
       if (i === null || i === undefined) return;
-      if (enLado()) { if (!panel.hidden && coordSel[d.c] === i) liberarLado(); else fijarLado(i); return; }
+      if (enLado()) { if (!panel.hidden && panel.dataset.sel === String(i)) liberarLado(); else fijarLado(i); return; }
       if (micro.fijo && micro.i === i) { cerrarMicro(true); return; }
       coordSel[d.c] = i; vista.marcar(i);
-      abrirMicro(microficha(d, i, ctx(i)), x, y, true, i);
+      abrir(microficha(d, i, ctx(i)), x, y, true, i);
     };
-    micro.alLiberar = () => { delete coordSel[d.c]; vista && vista.marcar(null); };
+    const seleccionarGrupo = (k, x, y) => {
+      const L = lugares[k];
+      if (L.ids.length === 1) { seleccionar(L.ids[0], x, y); return; }
+      if (enLado()) { if (!panel.hidden && panel.dataset.sel === 'g' + k) liberarLado(); else fijarLadoHtml(grupo(k), 'g' + k, k); return; }
+      if (micro.fijo && micro.i === 'g' + k) { cerrarMicro(true); return; }
+      delete coordSel[d.c]; vista.marcarLugar(k);
+      abrir(grupo(k), x, y, true, 'g' + k);
+    };
+    const alClic = (k, x, y) => { if (k !== null && k !== undefined) seleccionarGrupo(k, x, y); };
+    micro.alLiberar = () => { delete coordSel[d.c]; vista && vista.marcarLugar(null); };
     // En pantallas anchas la ficha seleccionada queda en la columna derecha y el cursor sigue mostrando microfichas.
     const panel = document.getElementById('coord-ficha');
     const enLado = () => panel && getComputedStyle(panel.parentNode.parentNode).gridTemplateColumns.split(' ').length > 1;
-    const liberarLado = () => { panel.hidden = true; panel.innerHTML = ''; micro.alLiberar(); };
-    const fijarLado = (i) => {
-      cerrarMicro(true); coordSel[d.c] = i; vista.marcar(i);
-      panel.innerHTML = `<button class="micro__x" type="button" aria-label="Quitar la selección" title="Quitar la selección">×</button><div class="micro__in">${microficha(d, i, ctx(i))}</div>`;
-      panel.hidden = false;
+    const liberarLado = () => { panel.hidden = true; panel.innerHTML = ''; panel.dataset.sel = ''; micro.alLiberar(); };
+    const fijarLadoHtml = (html, sel, k) => {
+      cerrarMicro(true);
+      if (typeof sel === 'number') coordSel[d.c] = sel; else delete coordSel[d.c];
+      vista.marcarLugar(k);
+      panel.innerHTML = `<button class="micro__x" type="button" aria-label="Quitar la selección" title="Quitar la selección">×</button><div class="micro__in">${html}</div>`;
+      panel.hidden = false; panel.dataset.sel = String(sel);
       panel.querySelector('.micro__x').addEventListener('click', liberarLado);
+      cablear(panel);
     };
+    const fijarLado = (i) => fijarLadoHtml(microficha(d, i, ctx(i)), i, lugarDe[i]);
     if (panel) micro.alEscape = () => { if (!panel.hidden && panel.isConnected) { liberarLado(); return true; } };
     const desdeLista = (i) => {
-      const p = vista.pantalla(i) || [innerWidth / 2, innerHeight / 3];
+      const p = vista.pantallaLugar(lugarDe[i]) || [innerWidth / 2, innerHeight / 3];
       seleccionar(i, p[0], p[1]);
     };
     document.querySelectorAll('[data-coord]').forEach((b) => b.addEventListener('click', () => desdeLista(+b.dataset.coord)));
-    const reabrir = () => { const i = coordSel[d.c]; if (i !== undefined && r.puntos.some((p) => p[0] === i)) { if (enLado()) { fijarLado(i); return; } vista.marcar(i); const p = vista.pantalla(i); if (p) abrirMicro(microficha(d, i, ctx(i)), p[0], p[1], true, i); } };
+    const reabrir = () => { const i = coordSel[d.c]; if (i !== undefined && lugarDe[i] !== undefined) { if (enLado()) { fijarLado(i); return; } vista.marcar(i); const p = vista.pantallaLugar(lugarDe[i]); if (p) abrir(microficha(d, i, ctx(i)), p[0], p[1], true, i); } };
 
     if (dims === '2') {
       const W = 640, H = 460, m = 22, S = (W - 2 * m) / 2.1, Sy = (H - 2 * m) / 2.1;
       const clave = `${d.c}-${w.id}-${metodo}`;
       const z = (coordZoom[clave] = coordZoom[clave] || { k: 1, x0: 0, y0: 0 });  // se conserva al volver a esta vista
       const px = (x) => W / 2 + (x - z.x0) * z.k * S, py = (y) => H / 2 - (y - z.y0) * z.k * Sy;
-      const pts = r.puntos.map(([i]) => `<circle data-i="${i}" r="6.5" fill="${colorDe(i)}" stroke="#fff" stroke-width="2"/>`).join('');
+      const RG = 8.5;  // radio de un lugar compartido (uno solo: 6,5)
+      const gajo = (a0, a1, color) => {
+        const p = (a) => `${(RG * Math.cos(a)).toFixed(2)} ${(RG * Math.sin(a)).toFixed(2)}`;
+        return `<path d="M0 0L${p(a0)}A${RG} ${RG} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1)}Z" fill="${color}"/>`;
+      };
+      const dibujo = (L) => {
+        if (L.ids.length === 1) return `<g class="lugar" data-k="${L.k}"><circle r="6.5" fill="${colorDe(L.ids[0])}" stroke="#fff" stroke-width="2"/></g>`;
+        let a = -Math.PI / 2;
+        const tot = L.ids.length;
+        const gajos = L.gajos.length === 1 ? `<circle r="${RG}" fill="${L.gajos[0][0]}"/>`
+          : L.gajos.map(([color, n]) => { const a0 = a; a += (2 * Math.PI * n) / tot; return gajo(a0, a, color); }).join('');
+        return `<g class="lugar grupo" data-k="${L.k}">${gajos}<circle r="${RG}" fill="none" stroke="#fff" stroke-width="2"/>`
+          + `<circle class="insignia" cx="8" cy="-8" r="6.5"/><text class="insignia-n" x="8" y="-8" dy=".35em" text-anchor="middle">${tot}</text></g>`;
+      };
+      const pts = lugares.map(dibujo).join('');
       const cent = {};
-      r.puntos.forEach(([i, x, y]) => { const b = w.bancadas[i]; if (b === '-') return; const s = d.siglas[b.charCodeAt(0) - 65].sigla; (cent[s] = cent[s] || []).push([x, y]); });
+      r.puntos.forEach(([i, x, y]) => { const s = siglaDe(i); if (!s) return; (cent[s] = cent[s] || []).push([x, y]); });
       const etqs = Object.entries(cent).filter(([, v]) => v.length >= 3).map(([s, v]) => [s, v.reduce((a, p) => a + p[0], 0) / v.length, v.reduce((a, p) => a + p[1], 0) / v.length]);
-      caja.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Coordenadas parlamentarias en 2D: cada punto es un parlamentario. Teclas: más y menos acercan y alejan, flechas desplazan, cero restablece. La lista accesible está al lado">
+      caja.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Coordenadas parlamentarias en 2D: cada punto es un parlamentario; un punto con número reúne a quienes tienen las mismas coordenadas. Teclas: más y menos acercan y alejan, flechas desplazan, cero restablece. La lista accesible está al lado">
         <defs><clipPath id="coord-clip"><rect width="${W}" height="${H}" rx="10"/></clipPath></defs>
         <rect width="${W}" height="${H}" fill="#fff" rx="10"/><g clip-path="url(#coord-clip)"><line class="eje-x" stroke="#ececf0"/><line class="eje-y" stroke="#ececf0"/>
         <g class="nodos">${pts}</g>${etqs.map(([s]) => `<text text-anchor="middle" class="etq-mapa">${s}</text>`).join('')}<circle class="sel" r="10" fill="none" stroke="#1c1c1c" stroke-width="2" visibility="hidden"/></g>
         <text class="zoom-etq" x="${W - 12}" y="${H - 12}" text-anchor="end"></text></svg>`;
       const svg = caja.querySelector('svg'), sel = svg.querySelector('.sel');
-      const nodos = [...svg.querySelectorAll('.nodos circle')], textos = [...svg.querySelectorAll('.etq-mapa')];
-      const nodo = (i) => svg.querySelector(`circle[data-i="${i}"]`);
+      const nodos = [...svg.querySelectorAll('.nodos .lugar')], textos = [...svg.querySelectorAll('.etq-mapa')];
       let marcado = null;
       const colocar = () => {
-        r.puntos.forEach(([, x, y], k) => { nodos[k].setAttribute('cx', px(x).toFixed(1)); nodos[k].setAttribute('cy', py(y).toFixed(1)); });
+        lugares.forEach((L) => nodos[L.k].setAttribute('transform', `translate(${px(L.x).toFixed(1)} ${py(L.y).toFixed(1)})`));
         etqs.forEach(([, x, y], k) => { textos[k].setAttribute('x', px(x).toFixed(1)); textos[k].setAttribute('y', (py(y) - 12).toFixed(1)); });
         const ex = svg.querySelector('.eje-x'), ey = svg.querySelector('.eje-y');
         ex.setAttribute('x1', 0); ex.setAttribute('x2', W); ex.setAttribute('y1', py(0)); ex.setAttribute('y2', py(0));
         ey.setAttribute('y1', 0); ey.setAttribute('y2', H); ey.setAttribute('x1', px(0)); ey.setAttribute('x2', px(0));
         svg.querySelector('.zoom-etq').textContent = z.k > 1.001 ? `× ${z.k.toFixed(1).replace('.', ',')}` : '';
-        if (marcado !== null) vista.marcar(marcado);
+        if (marcado !== null) vista.marcarLugar(marcado);
       };
       // Acercar con el punto (sx, sy) del lienzo fijo: lo que está bajo el cursor no se mueve.
       const acercar = (f, sx = W / 2, sy = H / 2) => {
@@ -1666,18 +1747,25 @@
       const mover = (ddx, ddy) => { z.x0 -= ddx / (z.k * S); z.y0 += ddy / (z.k * Sy); colocar(); };
       const restablecer = () => { z.k = 1; z.x0 = 0; z.y0 = 0; colocar(); };
       const enLienzo = (ev) => { const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse()); return [p.x, p.y]; };
+      const lugarEv = (ev) => { const g = ev.target.closest?.('.lugar'); return g ? +g.dataset.k : null; };
       vista = {
-        marcar(i) {
-          marcado = i; const n = i === null ? null : nodo(i); sel.setAttribute('visibility', n ? 'visible' : 'hidden');
-          // El seleccionado va al final del grupo: en SVG se pinta encima y no lo tapa otro punto en el mismo lugar.
-          if (n) { if (n.nextSibling) n.parentNode.appendChild(n); sel.setAttribute('cx', n.getAttribute('cx')); sel.setAttribute('cy', n.getAttribute('cy')); }
+        marcarLugar(k) {
+          marcado = k; const n = k === null || k === undefined ? null : nodos[k];
+          sel.setAttribute('visibility', n ? 'visible' : 'hidden');
+          if (!n) return;
+          // El marcado va al final del grupo: en SVG se pinta encima de los puntos vecinos.
+          if (n.nextSibling) n.parentNode.appendChild(n);
+          const L = lugares[k];
+          sel.setAttribute('r', L.ids.length > 1 ? 12 : 10);
+          sel.setAttribute('cx', px(L.x).toFixed(1)); sel.setAttribute('cy', py(L.y).toFixed(1));
         },
-        pantalla(i) { const n = nodo(i); if (!n) return null; const b = n.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; },
+        marcar(i) { this.marcarLugar(i === null ? null : lugarDe[i]); },
+        pantallaLugar(k) { const n = nodos[k]; if (!n) return null; const b = n.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; },
         restablecer, acercar: (f) => acercar(1 / f),
       };
       colocar();
       svg.addEventListener('wheel', (ev) => { ev.preventDefault(); const [sx, sy] = enLienzo(ev); acercar(Math.exp(-ev.deltaY * (ev.deltaMode ? 0.05 : 0.0015)), sx, sy); }, { passive: false });
-      svg.addEventListener('dblclick', (ev) => { if (ev.target.dataset?.i === undefined) { const [sx, sy] = enLienzo(ev); acercar(2, sx, sy); } });
+      svg.addEventListener('dblclick', (ev) => { if (lugarEv(ev) === null) { const [sx, sy] = enLienzo(ev); acercar(2, sx, sy); } });
       // Arrastrar desplaza (y nunca abre fichas); dos dedos acercan.
       const dedos = new Map();
       let arrastre = 0, previo = null, distancia = 0;
@@ -1703,9 +1791,9 @@
           ArrowLeft: () => mover(40, 0), ArrowRight: () => mover(-40, 0), ArrowUp: () => mover(0, 40), ArrowDown: () => mover(0, -40) }[ev.key];
         if (t) { ev.preventDefault(); t(); }
       });
-      svg.addEventListener('pointerover', (ev) => { const i = ev.target.dataset?.i; if (i !== undefined && ev.pointerType !== 'touch' && !dedos.size) posar(+i, ev.clientX, ev.clientY); });
-      svg.addEventListener('pointerout', (ev) => { if (ev.target.dataset?.i !== undefined) salir(); });
-      svg.addEventListener('click', (ev) => { const i = ev.target.dataset?.i; if (i !== undefined && arrastre <= 4) seleccionar(+i, ev.clientX, ev.clientY); });
+      svg.addEventListener('pointerover', (ev) => { const k = lugarEv(ev); if (k !== null && ev.pointerType !== 'touch' && !dedos.size) posar(k, ev.clientX, ev.clientY); });
+      svg.addEventListener('pointerout', (ev) => { const k = lugarEv(ev); if (k !== null && !ev.relatedTarget?.closest?.(`.lugar[data-k="${k}"]`)) salir(); });
+      svg.addEventListener('click', (ev) => { const k = lugarEv(ev); if (k !== null && arrastre <= 4) alClic(k, ev.clientX, ev.clientY); });
       document.querySelectorAll('[data-cam3]').forEach((b) => b.addEventListener('click', () => {
         if (b.dataset.cam3 === 'reset') restablecer(); else acercar(b.dataset.cam3 === 'mas' ? 1.5 : 1 / 1.5);
       }));
@@ -1713,13 +1801,18 @@
       return;
     }
     caja.innerHTML = '<p class="meta">Cargando la vista 3D…</p>';
-    import('./coord3d.js?v=20261216a').then(({ montar }) => {
+    import('./coord3d.js?v=20261216b').then(({ montar }) => {
       if (!caja.isConnected) return;
       caja.innerHTML = '';
-      const v3 = montar(caja, r.puntos.map(([i, x, y, z]) => ({ i, x, y, z })), {
-        color: colorDe, alPosar: posar, alSalir: salir, alClic: (i, x, y) => seleccionar(i, x, y),
+      const v3 = montar(caja, lugares.map((L) => ({ i: L.k, x: L.x, y: L.y, z: L.z, n: L.ids.length, gajos: L.gajos })), {
+        color: (k) => colorDe(lugares[k].ids[0]), alPosar: posar, alSalir: salir, alClic,
       });
-      vista = v3;
+      vista = {
+        marcarLugar: (k) => v3.marcar(k === undefined ? null : k),
+        marcar: (i) => v3.marcar(i === null ? null : lugarDe[i]),
+        pantallaLugar: (k) => v3.pantalla(k),
+        restablecer: v3.restablecer, acercar: v3.acercar,
+      };
       document.querySelectorAll('[data-cam3]').forEach((b) => b.addEventListener('click', () => {
         if (b.dataset.cam3 === 'reset') v3.restablecer(); else v3.acercar(b.dataset.cam3 === 'mas' ? 0.85 : 1 / 0.85);
       }));

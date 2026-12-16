@@ -33,10 +33,33 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   escena.add(ejes);
 
   const geo = new THREE.SphereGeometry(0.035, 16, 12);
+  // Un lugar compartido por varios parlamentarios (p.n > 1) es un disco que siempre mira a la cámara, con un gajo
+  // por bancada y el número de parlamentarios; así ninguno tapa al otro.
+  const disco = (p) => {
+    const lz = document.createElement('canvas');
+    lz.width = lz.height = 128;
+    const g = lz.getContext('2d'), R = 50, c = 58;
+    let a = -Math.PI / 2;
+    p.gajos.forEach(([col, n]) => {
+      const a1 = a + (2 * Math.PI * n) / p.n;
+      g.fillStyle = col; g.beginPath(); g.moveTo(c, c + 6); g.arc(c, c + 6, R, a, a1); g.closePath(); g.fill();
+      a = a1;
+    });
+    g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); g.arc(c, c + 6, R, 0, 2 * Math.PI); g.stroke();
+    g.fillStyle = '#1c1c1c'; g.beginPath(); g.arc(100, 26, 24, 0, 2 * Math.PI); g.fill(); g.stroke();
+    g.fillStyle = '#fff'; g.font = 'bold 28px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(p.n), 100, 27);
+    const tex = new THREE.CanvasTexture(lz);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaTest: 0.5 }));
+    s.scale.set(0.11, 0.11, 1);
+    return s;
+  };
   const mallas = puntos.map((p) => {
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: color(p.i) }));
+    const m = p.n > 1 ? disco(p) : new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: color(p.i) }));
     m.position.set(p.x, p.y, p.z);
     m.userData.i = p.i;
+    m.userData.escala = m.scale.x;
     escena.add(m);
     return m;
   });
@@ -106,8 +129,9 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     const m = mallas.find((x) => x.userData.i === i);
     anillo.visible = !!m;
     if (m) anillo.position.copy(m.position);
-    // Dos esferas en el mismo lugar se tapan; la seleccionada, un poco mayor, queda por fuera y se ve su color.
-    mallas.forEach((x) => x.scale.setScalar(x === m ? 1.15 : 1));
+    // La marcada, un poco mayor, queda por fuera de las vecinas que la rozan.
+    mallas.forEach((x) => { const e = x.userData.escala * (x === m ? 1.15 : 1); x.scale.set(e, e, x.isMesh ? e : 1); });
+    if (m) { const t = m.isSprite ? 0.16 : 0.12; anillo.scale.set(t, t, 1); }
   }
   function pantalla(i) {
     const m = mallas.find((x) => x.userData.i === i);
@@ -131,7 +155,7 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     acercar, marcar, pantalla,
     destruir() {
       vivo = false; window.removeEventListener('resize', alCambiar); controles.dispose();
-      geo.dispose(); mallas.forEach((m) => m.material.dispose()); renderer.dispose(); renderer.domElement.remove();
+      geo.dispose(); mallas.forEach((m) => { m.material.map?.dispose(); m.material.dispose(); }); renderer.dispose(); renderer.domElement.remove();
     },
   };
 }

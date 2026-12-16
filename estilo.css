@@ -169,6 +169,18 @@ svg.serie { max-width: 760px; display: block; }
 .micro p { margin: .35em 0; }
 .micro__cab { display: flex; gap: 12px; align-items: center; }
 .micro__nom { font-weight: 700; color: var(--azul); margin: 0 !important; }
+.micro__nom a { color: inherit; text-decoration: none; }
+.micro__nom a:hover { box-shadow: inset 0 -2px 0 var(--amarillo); }
+.micro .enlace { border: 0; background: none; padding: 0; font: inherit; color: var(--azul); cursor: pointer; text-align: left; }
+.micro .enlace:hover { box-shadow: inset 0 -2px 0 var(--amarillo); }
+.micro__grupo { list-style: none; padding: 0; margin: .4em 0; max-height: 50vh; overflow: auto; }
+.micro__grupo > li { margin: .45em 0; }
+.micro__grupo ul { list-style: none; padding: 2px 0 0 22px; margin: 0; }
+.micro__grupo ul li { margin: 2px 0; }
+/* Lugar del mapa compartido por varios parlamentarios: número sobre el punto */
+.lugar { cursor: pointer; }
+.insignia { fill: #1c1c1c; stroke: #fff; stroke-width: 1.5px; }
+.insignia-n { font: 700 8.5px system-ui, sans-serif; fill: #fff; pointer-events: none; }
 .micro__x { position: absolute; top: 4px; right: 6px; border: 0; background: none; font-size: 1.3rem; line-height: 1; cursor: pointer; color: var(--gris); padding: 4px 6px; }
 .avatar { border-radius: 0; object-fit: cover; background: #eef0f6; flex: none; }
 .avatar--ini { display: inline-flex; align-items: center; justify-content: center; color: var(--azul); font-weight: 700; width: 56px; height: 56px; }

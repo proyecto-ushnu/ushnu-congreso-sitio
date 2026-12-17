@@ -76,6 +76,7 @@
     d.votaciones = d.eventos.filter((e) => e.tipo === 'votacion');
     d.porId = Object.fromEntries(d.eventos.map((e) => [e.id, e]));
     d.idx = Object.fromEntries(d.parlamentarios.map((m, i) => [m.id, i]));
+    d.porParl = Object.fromEntries(d.parlamentarios.map((m) => [m.id, m]));
     resumir(d);
     return (cache[c] = d);
   }
@@ -391,7 +392,7 @@
       <p class="meta">Explora las votaciones, la asistencia al Pleno y los proyectos de ley y mociones presentados en esta cámara.</p>
       <div class="tarjetas">
         <a class="tarjeta" href="#/${c}/votaciones">
-          <h2>Votaciones</h2>
+          <h2>Sesiones y Debates</h2>
           <p class="meta">${d.votaciones.length} votaciones registradas en ${fechas.length} sesiones del Pleno.</p>
         </a>
         <a class="tarjeta" href="#/${c}/asistencia">
@@ -423,30 +424,353 @@
       const nav = document.getElementById('ses-paginas');
       if (nav) paginador(nav, 5).aplicar([...document.querySelectorAll('#ses-tabla tbody tr')]);
     });
-    return `${migas(c, ['votaciones', 'Votaciones'])}
-      <h1>${CAMARAS[c]}: Sesiones del Pleno</h1>
-      <p class="meta">${fechas.length} sesiones con datos publicados. Cada sesión enlaza a su acta y a lo que se votó ese día.</p>
+    return `${migas(c, ['votaciones', 'Sesiones y Debates'])}
+      <h1>${CAMARAS[c]}: Sesiones y Debates del Pleno</h1>
+      <p class="meta">${fechas.length} sesiones con datos publicados. Cada sesión enlaza a su acta, a lo que se votó ese día y al debate transcrito en el Diario de los Debates.</p>
       <div class="tabla"><table id="ses-tabla"><thead><tr><th>Fecha</th><th class="n">Asistencias</th><th class="n">Votaciones</th><th>Versión del acta</th></tr></thead><tbody>${filas}</tbody></table></div>
       <nav class="paginas" id="ses-paginas" aria-label="Páginas de sesiones"></nav>`;
   }
   const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-  async function sesion(c, f) {
-    const d = await cargar(c);
+  // --- Diario de los Debates: transcripción por sesión y debate previo a cada votación ---
+  let debatesIndice;
+  let debatesIndiceCargado = false;
+  const debatesCache = {};
+  async function cargarIndiceDebates() {
+    if (debatesIndiceCargado) return debatesIndice;
+    debatesIndiceCargado = true;
+    try {
+      const r = await fetch('datos/debates/indice.json', { cache: 'no-cache' });
+      debatesIndice = r.ok ? await r.json() : null;
+    } catch { debatesIndice = null; }
+    return debatesIndice;
+  }
+  async function cargarDebateArchivo(archivo) {
+    if (!archivo) throw new Error('La sesión no tiene transcripción disponible.');
+    if (!debatesCache[archivo]) {
+      debatesCache[archivo] = fetch(archivo, { cache: 'no-cache' }).then((r) => {
+        if (!r.ok) throw new Error('No se encontró la transcripción.');
+        return r.json();
+      });
+    }
+    try { return await debatesCache[archivo]; }
+    catch (e) { delete debatesCache[archivo]; throw e; }
+  }
+  function sesionesDebateDe(c, f, idx) {
+    return ((idx && idx.sesiones) || []).filter((s) => s.camara === c && s.fecha === f && (s.ambito || 'pleno') === 'pleno');
+  }
+  const textoIntervencion = (t) => esc(t || '').replace(/^[ \t]*#{1,6}[ \t]+(.+)$/gm, '<strong>$1</strong>');
+  // Normaliza el texto carácter por carácter conservando la posición en el texto original para resaltar coincidencias.
+  function normalizarConMapa(texto) {
+    let out = '';
+    const mapa = [];
+    for (let i = 0; i < texto.length; i++) {
+      const base = texto[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      for (const ch of base) { out += ch; mapa.push(i); }
+    }
+    return { out, mapa };
+  }
+  function resaltarCoincidencias(texto, consulta) {
+    const needle = norm((consulta || '').trim());
+    if (!needle) return textoIntervencion(texto);
+    const { out, mapa } = normalizarConMapa(texto);
+    let html = '', ultimo = 0, desde = 0;
+    while (true) {
+      const pos = out.indexOf(needle, desde);
+      if (pos < 0) break;
+      const ini = mapa[pos];
+      const fin = pos + needle.length < mapa.length ? mapa[pos + needle.length] : texto.length;
+      if (fin <= ini || ini < ultimo) { desde = pos + 1; continue; }
+      html += esc(texto.slice(ultimo, ini)) + `<mark>${esc(texto.slice(ini, fin))}</mark>`;
+      ultimo = fin;
+      desde = pos + needle.length;
+    }
+    html += esc(texto.slice(ultimo));
+    return html.replace(/^[ \t]*#{1,6}[ \t]+(.+)$/gm, '<strong>$1</strong>');
+  }
+  function extractoCoincidencia(texto, consulta) {
+    const needle = norm((consulta || '').trim());
+    if (!needle) return '';
+    const { out, mapa } = normalizarConMapa(texto || '');
+    const pos = out.indexOf(needle);
+    if (pos < 0) return '';
+    const ini = mapa[pos];
+    const inicio = Math.max(0, ini - 180);
+    const fin = Math.min(texto.length, ini + needle.length + 320);
+    return `${inicio > 0 ? '…' : ''}${resaltarCoincidencias(texto.slice(inicio, fin), consulta)}${fin < texto.length ? '…' : ''}`;
+  }
+  function cuerpoDiscurso(texto, consulta) {
+    const extracto = extractoCoincidencia(texto, consulta);
+    if (extracto) {
+      return `<div class="discurso__extracto"><span class="meta">Coincidencia en el texto:</span> ${extracto}</div>
+        <details class="discurso__completo"><summary>Ver discurso completo</summary><div class="intervencion__texto">${resaltarCoincidencias(texto, consulta)}</div></details>`;
+    }
+    const largo = (texto || '').length > 620;
+    return `<div class="intervencion__texto${largo ? ' plegado' : ''}">${textoIntervencion(texto)}</div>
+      ${largo ? '<button type="button" class="interv-btn" aria-expanded="false">Leer discurso completo</button>' : ''}`;
+  }
+  function renderIntervencion(d, p, n, sesionId = '') {
+    const texto = p.texto || '';
+    const largo = texto.length > 620;
+    const rol = p.cargo || p.rol || '';
+    const m = p.parlamentario ? d.porParl[p.parlamentario] : null;
+    const nombre = p.orador || (m && m.nombre) || 'Orador no identificado';
+    const nombreHtml = m ? `<a href="#/${d.c}/p/${esc(m.id)}">${esc(nombre)}</a>` : esc(nombre);
+    const foto = m ? avatar(m, 64) : `<span class="avatar avatar--ini" style="width:64px;height:64px" aria-hidden="true">${esc(iniciales(nombre))}</span>`;
+    const bancada = p.grupo ? sigla(d, p.grupo) : '';
+    return `<article class="intervencion"${sesionId ? ` data-sesion-id="${esc(sesionId)}"` : ''} data-participacion="${esc(p.id)}">
+      <div class="intervencion__foto">${foto}</div>
+      <div class="intervencion__cuerpo">
+        <div class="intervencion__cab"><span class="etq">${n}</span> <b>${nombreHtml}</b>${rol ? ` <span class="meta">${esc(rol)}</span>` : ''}${bancada}</div>
+        <div class="intervencion__texto${largo ? ' plegado' : ''}">${textoIntervencion(texto)}</div>
+        ${largo ? '<button type="button" class="interv-btn" aria-expanded="false">Leer intervención completa</button>' : ''}
+      </div>
+    </article>`;
+  }
+  function activarIntervenciones(root) {
+    root.querySelectorAll('.interv-btn').forEach((btn) => {
+      if (btn.dataset.listo) return;
+      btn.dataset.listo = '1';
+      btn.addEventListener('click', () => {
+        const texto = btn.previousElementSibling;
+        const plegado = texto.classList.toggle('plegado');
+        btn.textContent = plegado ? 'Leer intervención completa' : 'Contraer';
+        btn.setAttribute('aria-expanded', String(!plegado));
+      });
+    });
+  }
+  const idTemaTranscripcion = (sesionId, temaId) => `tema-${String(sesionId || '').replace(/[^\w-]/g, '_')}-${String(temaId || 'sin').replace(/[^\w-]/g, '_')}`;
+  function gruposTranscripcion(ses) {
+    const temas = [...(ses.temas || [])].sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    const porTema = new Map();
+    for (const p of ses.participaciones || []) {
+      const k = p.tema_id || '__sin__';
+      if (!porTema.has(k)) porTema.set(k, []);
+      porTema.get(k).push(p);
+    }
+    const ordenar = (lista) => [...lista].sort((a, b) => (a.inicio ?? a.orden ?? 0) - (b.inicio ?? b.orden ?? 0));
+    const grupos = [];
+    temas.forEach((t, i) => {
+      const ps = porTema.get(t.id);
+      if (!ps || !ps.length) return;
+      grupos.push({ id: idTemaTranscripcion(ses.sesion_id, t.id), temaId: t.id, titulo: `${i + 1}. ${t.titulo || `Asunto ${i + 1}`}`, ps: ordenar(ps) });
+      porTema.delete(t.id);
+    });
+    for (const [k, ps] of porTema) {
+      if (!ps.length) continue;
+      const titulo = k === '__sin__' ? 'Intervenciones sin asunto asignado' : `Asunto ${k}`;
+      grupos.push({ id: idTemaTranscripcion(ses.sesion_id, k), temaId: k, titulo, ps: ordenar(ps) });
+    }
+    return grupos;
+  }
+  function renderGruposTranscripcion(d, ses) {
+    const grupos = gruposTranscripcion(ses);
+    if (!grupos.length) return '<p class="meta">Esta sesión no tiene participaciones transcritas.</p>';
+    return grupos.map((g) => `<section class="transcripcion-tema" id="${esc(g.id)}" data-tema-id="${esc(g.temaId || '')}">
+      <h4>${esc(g.titulo)}</h4>${g.ps.map((p, j) => renderIntervencion(d, p, j + 1, ses.sesion_id)).join('')}</section>`).join('');
+  }
+  const STOP_DEBATE = new Set('de la el los las del en y a que por para con se un una al su sus lo como mas o e es son fue ser esta este da van von'.split(' '));
+  function tokensDebate(s) {
+    return new Set((String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [])
+      .filter((t) => t && !STOP_DEBATE.has(t) && t.length > 1));
+  }
+  function numerosDebate(s) {
+    return new Set((String(s || '').match(/\d+/g) || []).map((n) => n.replace(/^0+(?=\d)/, '')));
+  }
+  function similitudDebate(a, b) {
+    const A = tokensDebate(a), B = tokensDebate(b);
+    if (!A.size || !B.size) return 0;
+    let comun = 0;
+    for (const t of A) if (B.has(t)) comun++;
+    const contencion = comun / Math.min(A.size, B.size);
+    const jaccard = comun / (A.size + B.size - comun);
+    const na = numerosDebate(a), nb = numerosDebate(b);
+    const union = new Set([...na, ...nb]);
+    const nums = na.size && nb.size ? [...na].filter((n) => nb.has(n)).length / union.size : 0;
+    return 0.55 * contencion + 0.15 * jaccard + 0.30 * nums;
+  }
+  function temaDeVoto(ses, voto) {
+    const temas = ses.temas || [];
+    const actual = temas.find((t) => t.id === voto.tema_id) || null;
+    const asunto = voto.asunto || voto.texto_literal || '';
+    const texto = (t) => `${t.titulo || ''} ${(t.referencias || []).join(' ')}`;
+    let mejor = actual;
+    let mejorSc = actual ? similitudDebate(asunto, texto(actual)) : 0;
+    for (const t of temas) {
+      const sc = similitudDebate(asunto, texto(t));
+      if (sc > mejorSc + 0.15 && sc > 0.2) { mejor = t; mejorSc = sc; }
+    }
+    return mejor || actual;
+  }
+  async function debatePrevioHtml(d, archivo, votacionId) {
+    const ses = await cargarDebateArchivo(archivo);
+    const voto = (ses.votaciones || []).find((v) => v.id === votacionId);
+    if (!voto) throw new Error('No se encontró la votación en la transcripción.');
+    const tema = temaDeVoto(ses, voto);
+    const temaId = tema ? tema.id : voto.tema_id;
+    const limite = voto.inicio ?? Infinity;
+    const esSaludo = tema && /mociones de saludo/i.test(tema.titulo || '');
+    const partes = (ses.participaciones || [])
+      .filter((p) => p.tema_id === temaId && (p.inicio ?? 0) < limite
+        && !(!esSaludo && norm(p.texto || '').replace(/^[^a-z0-9]+/, '').startsWith('mociones de saludo')))
+      .sort((a, b) => (a.inicio ?? a.orden ?? 0) - (b.inicio ?? b.orden ?? 0));
+    return `<div class="debate-previo__cab"><b>Debate previo</b>${tema && tema.titulo ? `<span class="meta"> · ${esc(corto(tema.titulo, 240))}</span>` : ''}</div>`
+      + (partes.length ? partes.map((p, i) => renderIntervencion(d, p, i + 1)).join('')
+        : '<p class="meta">La transcripción no registra intervenciones anteriores a esta votación en el mismo asunto.</p>')
+      + `<p class="meta">Fuente: <a href="${esc(ses.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a> · ${esc(ses.nombre_sesion || '')}</p>`;
+  }
+  function montarDebatesEnSesion(c, f, idx, d, abrirTranscripcion = false, sesionDestino = '', participacionDestino = '') {
+    const cont = document.getElementById('sesion-transcripcion');
+    const btnIndice = document.getElementById('transcripcion-volver-indice');
+    let transcripcionPedida = false;
+    const irAlIndice = () => {
+      const indice = document.getElementById('transcripcion-indice');
+      (indice || cont)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    btnIndice?.addEventListener('click', irAlIndice);
+    const cargarTranscripcion = () => {
+      if (transcripcionPedida || !cont) return;
+      transcripcionPedida = true;
+      if (!idx) {
+        cont.innerHTML = '<p class="meta">No están disponibles las transcripciones del Diario de los Debates.</p>';
+        return;
+      }
+      const entradas = sesionesDebateDe(c, f, idx);
+      if (!entradas.length) {
+        cont.innerHTML = '<p class="meta">La cámara todavía no ha publicado la transcripción de esta sesión en el Diario de los Debates.</p>';
+        return;
+      }
+      cont.innerHTML = '<p class="meta">Cargando la transcripción del Diario de los Debates…</p>';
+      Promise.all(entradas.map(async (entrada) => {
+        try { return { entrada, ses: await cargarDebateArchivo(entrada.archivo) }; }
+        catch (err) { return { entrada, error: err }; }
+      })).then((resultados) => {
+        if (!cont.isConnected) return;
+        const cargadas = resultados.filter((r) => r.ses);
+        if (btnIndice) btnIndice.hidden = !cargadas.length;
+        const cajaOficial = document.getElementById('transcripcion-oficial');
+        if (cajaOficial) {
+          const conDoc = cargadas.filter(({ ses }) => ses.url_pdf);
+          cajaOficial.innerHTML = conDoc.length ? `<span class="meta">Documento oficial:</span> ${conDoc.map(({ entrada, ses }) => {
+            const nombre = conDoc.length > 1 ? `${esc(ses.nombre_sesion || entrada.nombre_sesion || 'Sesión')} · ` : '';
+            return `<a class="doc-oficial" href="${esc(ses.url_pdf)}" target="_blank" rel="noopener">${nombre}Diario de los Debates (PDF oficial)</a>`;
+          }).join('<span class="migas__sep" aria-hidden="true">·</span>')}` : '';
+        }
+        const indiceHtml = cargadas.length ? `<nav class="transcripcion-indice" id="transcripcion-indice" aria-label="Índice del debate">
+          <h3>Índice del debate</h3>
+          ${cargadas.map(({ entrada, ses }) => {
+            const grupos = gruposTranscripcion(ses);
+            const tituloSesion = cargadas.length > 1 ? `<h4>${esc(ses.nombre_sesion || entrada.nombre_sesion || 'Sesión')} <span class="meta">· ${fecha(ses.fecha)}</span></h4>` : '';
+            return `<div class="transcripcion-indice__sesion">${tituloSesion}<ol>${grupos.map((g) => `<li><button type="button" class="indice-tema" data-indice="${esc(g.id)}">${esc(g.titulo)}</button><span class="meta">${g.ps.length} ${g.ps.length === 1 ? 'intervención' : 'intervenciones'}</span></li>`).join('')}</ol></div>`;
+          }).join('')}
+        </nav>` : '';
+        cont.innerHTML = indiceHtml + resultados.map(({ entrada, ses, error }) => {
+          if (error) return `<p class="meta">No se pudo cargar la transcripción de ${esc(entrada.nombre_sesion || fecha(entrada.fecha))}: ${esc(error.message)}</p>`;
+          const total = (ses.participaciones || []).length;
+          return `<section class="transcripcion-sesion" data-sesion-id="${esc(ses.sesion_id)}">
+            <h3>${esc(ses.nombre_sesion || entrada.nombre_sesion || 'Sesión')}</h3>
+            <p class="meta">${fecha(ses.fecha)} · ${total} intervenciones · <a href="${esc(ses.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a>${ses.legislatura ? ` · ${esc(ses.legislatura)}` : ''}${ses.presidencia ? ` · Presidencia: ${esc(ses.presidencia)}` : ''}</p>
+            ${renderGruposTranscripcion(d, ses)}</section>`;
+        }).join('');
+        activarIntervenciones(cont);
+        cont.querySelectorAll('[data-indice]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const destino = document.getElementById(btn.dataset.indice);
+            if (!destino) return;
+            destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        });
+        if (sesionDestino && participacionDestino) {
+          const art = [...cont.querySelectorAll('[data-participacion]')].find((el) =>
+            el.dataset.participacion === participacionDestino && (!el.dataset.sesionId || el.dataset.sesionId === sesionDestino));
+          if (art) {
+            const texto = art.querySelector('.intervencion__texto');
+            const btn = art.querySelector('.interv-btn');
+            if (texto && texto.classList.contains('plegado')) {
+              texto.classList.remove('plegado');
+              if (btn) { btn.textContent = 'Contraer'; btn.setAttribute('aria-expanded', 'true'); }
+            }
+            art.classList.add('intervencion--destacada');
+            setTimeout(() => art.scrollIntoView({ behavior: 'auto', block: 'start' }), 0);
+          }
+        }
+      });
+    };
+    const mostrarVista = (vista) => {
+      document.querySelectorAll('[data-vista-sesion]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.vistaSesion === vista)));
+      const estructura = document.getElementById('sesion-estructura');
+      const transcripcion = document.getElementById('sesion-transcripcion-panel');
+      if (estructura) estructura.hidden = vista !== 'estructura';
+      if (transcripcion) transcripcion.hidden = vista !== 'transcripcion';
+      if (vista === 'transcripcion') cargarTranscripcion();
+    };
+    document.querySelectorAll('[data-vista-sesion]').forEach((btn) => {
+      btn.addEventListener('click', () => mostrarVista(btn.dataset.vistaSesion));
+    });
+    if (abrirTranscripcion) mostrarVista('transcripcion');
+    document.querySelectorAll('[data-debate]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.debate;
+        const panel = document.getElementById(`debate-${id}`);
+        if (!panel) return;
+        const abrir = panel.hidden;
+        if (!abrir) {
+          panel.hidden = true;
+          btn.setAttribute('aria-expanded', 'false');
+          btn.textContent = 'Ver debate previo';
+          return;
+        }
+        panel.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+        btn.textContent = 'Ocultar debate previo';
+        if (panel.dataset.cargado === '1') return;
+        panel.innerHTML = '<p class="meta">Cargando el debate previo…</p>';
+        try {
+          const mapa = idx.votos[id];
+          panel.innerHTML = await debatePrevioHtml(d, mapa.archivo, mapa.votacion_id);
+          panel.dataset.cargado = '1';
+          activarIntervenciones(panel);
+        } catch (err) {
+          panel.innerHTML = `<p class="meta">No se pudo cargar el debate previo: ${esc(err.message)}</p>`;
+        }
+      });
+    });
+  }
+
+  async function sesion(c, f, modo, sesionDestino = '', participacionDestino = '') {
+    const [d, debIdx] = await Promise.all([cargar(c), cargarIndiceDebates()]);
     const es = d.eventos.filter((e) => e.fecha === f);
-    if (!es.length) return noHay();
+    const entradasDeb = sesionesDebateDe(c, f, debIdx);
+    if (!es.length && !entradasDeb.length) return noHay();
     const docs = [...new Map(es.map((e) => [e.url, e])).values()];
     const nv = es.filter((e) => e.tipo === 'votacion').length;
+    const abrirTranscripcion = modo === 'transcripcion' || !es.length;
     despues.push(() => {
       const nav = document.getElementById('sesion-paginas');
-      if (nav) paginador(nav, 5).aplicar([...document.querySelectorAll('#sesion-lista > li')]);
+      if (nav && es.length) paginador(nav, 5).aplicar([...document.querySelectorAll('#sesion-lista > li')]);
+      montarDebatesEnSesion(c, f, debIdx, d, abrirTranscripcion, sesionDestino, participacionDestino);
     });
-    return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/votaciones`, 'Votaciones'], [null, `Sesión del ${fecha(f)}`]])}
+    const mapa = (debIdx && debIdx.votos) || {};
+    const metaDocs = es.length
+      ? `${es.length - nv} llamados de asistencia y ${nv} votaciones · Documentos: ${docs.map((e) => `<a href="${esc(e.url)}">${esc(e.url.split('/').pop())}</a> (${e.version})`).join(' · ')}`
+      : `Sesión del Diario de los Debates sin asistencias ni votaciones leídas todavía · Documentos: ${entradasDeb.map((s) => s.url_pdf ? `<a href="${esc(s.url_pdf)}">${esc(s.url_pdf.split('/').pop())}</a>` : esc(s.nombre_sesion || s.sesion_id)).join(' · ')}`;
+    return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/votaciones`, 'Sesiones y Debates'], [null, `Sesión del ${fecha(f)}`]])}
       <h1>Sesión del ${fecha(f)}</h1>
-      <p class="meta">${es.length - nv} llamados de asistencia y ${nv} votaciones · Documentos: ${docs.map((e) => `<a href="${esc(e.url)}">${esc(e.url.split('/').pop())}</a> (${e.version})`).join(' · ')}</p>
-      <ul class="lista" id="sesion-lista">${es.map((e) => `<li><span class="etq">${e.hora}</span><span class="etq">${e.tipo === 'votacion' ? 'Votación' : 'Asistencia'}</span>${e.estado === 'revisar' ? '<span class="etq aviso">por revisar</span>' : ''}${e.clase ? `<span class="etq">${CLASE[e.clase] || e.clase}</span>` : ''}
-        <a href="#/${c}/v/${e.id}">${esc(e.tipo === 'votacion' ? corto(legible(e.asunto, e.presidente) || 'Votación', 220) : 'Llamado de asistencia')}</a><br><span class="meta">${resultado(e)}</span></li>`).join('')}</ul>
-      <nav class="paginas" id="sesion-paginas" aria-label="Páginas de la sesión"></nav>`;
+      <p class="meta">${metaDocs}</p>
+      <div class="vistas-sesion" role="tablist" aria-label="Vistas de la sesión">
+        <button type="button" role="tab" data-vista-sesion="estructura" aria-selected="${!abrirTranscripcion}" aria-controls="sesion-estructura">Estructura</button>
+        <button type="button" role="tab" data-vista-sesion="transcripcion" aria-selected="${abrirTranscripcion}" aria-controls="sesion-transcripcion-panel">Transcripción</button>
+      </div>
+      <div id="sesion-estructura" role="tabpanel"${abrirTranscripcion ? ' hidden' : ''}>
+        <ul class="lista" id="sesion-lista">${es.map((e) => `<li><span class="etq">${e.hora}</span><span class="etq">${e.tipo === 'votacion' ? 'Votación' : 'Asistencia'}</span>${e.estado === 'revisar' ? '<span class="etq aviso">por revisar</span>' : ''}${e.clase ? `<span class="etq">${CLASE[e.clase] || e.clase}</span>` : ''}
+          <a href="#/${c}/v/${e.id}">${esc(e.tipo === 'votacion' ? corto(legible(e.asunto, e.presidente) || 'Votación', 220) : 'Llamado de asistencia')}</a>${e.tipo === 'votacion' ? (mapa[e.id] ? ` <button type="button" class="btn-debate" data-debate="${esc(e.id)}" aria-expanded="false" aria-controls="debate-${esc(e.id)}">Ver debate previo</button>` : '<span class="meta debate-sin">Sin debate en el Diario de los Debates</span>') : ''}<br><span class="meta">${resultado(e)}</span>${e.tipo === 'votacion' && mapa[e.id] ? `<div class="debate-previo" id="debate-${esc(e.id)}" hidden></div>` : ''}</li>`).join('')}${es.length ? '' : '<li class="meta">No hay llamados de asistencia ni votaciones leídas para esta sesión; consulta la pestaña Transcripción.</li>'}</ul>
+        <nav class="paginas" id="sesion-paginas" aria-label="Páginas de la sesión"></nav>
+      </div>
+      <section id="sesion-transcripcion-panel" class="transcripcion" role="tabpanel" aria-labelledby="transcripcion-titulo"${abrirTranscripcion ? '' : ' hidden'}>
+        <div class="transcripcion-cab"><h2 id="transcripcion-titulo">Transcripción</h2><div id="transcripcion-oficial"></div></div>
+        <div id="sesion-transcripcion"></div>
+        <button type="button" class="volver-indice" id="transcripcion-volver-indice" hidden>↑ Volver al índice</button>
+      </section>`;
   }
 
   // Votos por bancada y lista nominal de una votación o un llamado (Pleno y comisiones).
@@ -695,14 +1019,26 @@
       <div class="botones-fila"><label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
   }
   async function evento(c, id, modo) {
-    const d = await cargar(c);
+    const [d, debIdx] = await Promise.all([cargar(c), cargarIndiceDebates()]);
     const e = d.porId[id];
     if (!e) return noHay();
     const vot = e.tipo === 'votacion';
     modo = modo || 'voto';
+    const mapaDeb = vot && debIdx && debIdx.votos ? debIdx.votos[e.id] : null;
     const proys = e.proyectos.map((p) => proyectos[p]
       ? `<li><b>${esc(p)}</b>: ${esc(corto(proyectos[p].titulo, 260))}<br><span class="meta">Presentado el ${fecha(proyectos[p].fecha)} por ${esc(proyectos[p].proponente)} · Estado en SPLEY: ${esc(proyectos[p].estado)}</span></li>` : '').join('');
-    return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/votaciones`, 'Votaciones'], [`#/${c}/sesion/${e.fecha}`, fecha(e.fecha)], [null, vot ? 'Votación' : 'Asistencia']])}
+    if (mapaDeb) despues.push(async () => {
+      const caja = document.getElementById('evento-debate');
+      if (!caja) return;
+      try {
+        caja.innerHTML = await debatePrevioHtml(d, mapaDeb.archivo, mapaDeb.votacion_id);
+        if (!caja.isConnected) return;
+        activarIntervenciones(caja);
+      } catch (err) {
+        caja.innerHTML = `<p class="meta">No se pudo cargar el debate previo: ${esc(err.message)}</p>`;
+      }
+    });
+    return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/votaciones`, 'Sesiones y Debates'], [`#/${c}/sesion/${e.fecha}`, fecha(e.fecha)], [null, vot ? 'Votación' : 'Asistencia']])}
       <h1${vot ? ' class="asunto"' : ''}>${vot ? esc(legible(e.asunto, e.presidente) || 'Votación') : 'Llamado de asistencia'}</h1>
       ${e.tipo === 'votacion' ? `<p class="resultado-global">${resultado(e)}</p>` : ''}
       <p class="meta">${fecha(e.fecha)}, ${e.hora}${e.presidente ? ` · Preside: ${esc(e.presidente)}` : ''} · Fuente: <a href="${esc(pdf(e))}">acta ${e.version}, página ${e.pagina}</a>${e.estado === 'revisar' ? ' · <span class="etq aviso">por revisar: no cuadra con los totales impresos</span>' : ''}${e.estado === 'conciliado' ? ` · <span class="etq">conciliado</span> los totales generales impresos no cuadran con las filas; prevalecen las filas porque están completas y ${e.criterio === 'filas_y_rectificacion_explicita' ? 'coinciden con la rectificación impresa' : 'coinciden con el desglose impreso por bancada'}` : ''}${e.const ? ` · <span class="etq">${e.const.length} constancia${e.const.length > 1 ? 's' : ''}</span>` : ''}${e.clase ? ` · ${CLASE[e.clase] || e.clase}: no cuenta en los indicadores de asistencia` : ''}</p>
@@ -711,7 +1047,8 @@
       ${constancias(d, e)}
       ${tablaBancadas(d, e)}
       ${proys ? `<h2>Proyectos de ley</h2><ul class="lista">${proys}</ul>` : ''}
-      ${mocionesVotacion(c, e)}`;
+      ${mocionesVotacion(c, e)}
+      ${mapaDeb ? `<section class="debate-evento" aria-labelledby="debate-evento-titulo"><h2 id="debate-evento-titulo">Debate previo</h2><div class="debate-previo" id="evento-debate"><p class="meta">Cargando el debate previo…</p></div></section>` : ''}`;
   }
 
   // Tramos de composición: actas seguidas con la misma bancada impresa para cada escaño.
@@ -1122,7 +1459,7 @@
 
   const fichas = {};
   const cargarFicha = (c) => (fichas[c] = fichas[c] || fetch(`datos/${c}-ficha.json`, { cache: 'no-cache' }).then((r) => r.json()));
-  const PESTANAS = [['resumen', 'Resumen'], ['votaciones', 'Votaciones'], ['trayectoria', 'Trayectoria'], ['actividad', 'Actividad legislativa'], ['despacho', 'Despacho'], ['visitas', 'Visitas']];
+  const PESTANAS = [['resumen', 'Resumen'], ['votaciones', 'Votaciones'], ['trayectoria', 'Trayectoria'], ['actividad', 'Actividad legislativa'], ['despacho', 'Despacho'], ['discursos', 'Discursos'], ['visitas', 'Visitas']];
   const filtrosFicha = JSON.parse(sessionStorage.getItem('ushnu-filtros') || '{}');  // se conservan al navegar
   const guardarFiltros = () => sessionStorage.setItem('ushnu-filtros', JSON.stringify(filtrosFicha));
   const soles = (x) => 'S/ ' + x.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1154,7 +1491,7 @@
     const nav = `<nav class="pestanas" aria-label="Secciones de la ficha">${PESTANAS.map(([k, t]) => `<a href="#/${c}/p/${id}/${k}"${k === tab ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
     let cuerpo;
     try {
-      cuerpo = await { resumen: resumenFicha, votaciones: votacionesFicha, trayectoria, actividad, despacho, visitas }[tab](d, i, m);
+      cuerpo = await { resumen: resumenFicha, votaciones: votacionesFicha, trayectoria, actividad, despacho, discursos, visitas }[tab](d, i, m);
     } catch (err) {
       cuerpo = `<p>No se pudieron cargar los datos de esta pestaña (${esc(err.message)}).</p>`;
     }
@@ -1348,6 +1685,54 @@
         ${delMes.map((x) => `<tr><td>${esc(x[1])}</td><td>${esc(x[2])}</td><td>${esc(x[3])}</td><td class="n">${soles(x[4])}</td><td class="n">${soles(x[TOT] - x[4])}</td><td class="n">${soles(x[TOT])}${x[TOT + 1] ? `<br><span class="meta">${esc(x[TOT + 1])}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p>No hay personal atribuido a este despacho en ese mes.</p>'}`;
   }
 
+  async function discursos(d, i, m) {
+    let datos = { discursos: [] };
+    try {
+      const r = await fetch(`datos/discursos/${d.c}/${m.id}.json`, { cache: 'no-cache' });
+      if (r.ok) datos = await r.json();
+    } catch { /* sin datos de discursos: se muestra el estado vacío */ }
+    const lista = datos.discursos || [];
+    const minimo = datos.minimo_por_defecto ?? 0;
+    const ayuda = `<p>Intervenciones de ${esc(m.nombre)} en el Pleno, según la transcripción del Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Cada discurso enlaza a la sesión y a su transcripción; el texto es literal y puede contener marcas de la conversión del PDF.</p>`;
+    if (!lista.length) return `${titulo('h2', 'Discursos', ayuda)}<p class="meta">No se registraron intervenciones de este parlamentario en las sesiones publicadas del Diario de los Debates.</p>`;
+    despues.push(() => montarDiscursos(d, lista, minimo));
+    return `${titulo('h2', `Discursos (${lista.length})`, ayuda)}
+      <div class="filtros" id="disc-filtros">
+        <input type="search" id="disc-q" placeholder="Buscar por tema, fecha, sesión o texto" aria-label="Buscar discursos">
+        <label class="meta">Mínimo de palabras <input type="number" id="disc-min" value="${minimo}" min="0" step="10"></label>
+        <button type="button" class="boton-texto" id="disc-limpiar">Quitar filtros</button>
+      </div>
+      <p class="meta" id="disc-cuenta"></p>
+      <div id="disc-lista"></div>`;
+  }
+
+  function montarDiscursos(d, lista, minimo = 0) {
+    const caja = document.getElementById('disc-lista'), campo = document.getElementById('disc-q'), cuenta = document.getElementById('disc-cuenta');
+    const minCampo = document.getElementById('disc-min');
+    if (!caja || !campo || !minCampo) return;
+    const claves = lista.map((x) => norm(`${x.fecha} ${x.sesion || ''} ${x.tema || ''} ${x.texto || ''}`));
+    const pintar = () => {
+      const q = norm(campo.value.trim());
+      const min = minCampo.value === '' ? 0 : Math.max(0, Number(minCampo.value) || 0);
+      const vis = lista.filter((x, k) => x.palabras >= min && (!q || claves[k].includes(q)));
+      cuenta.textContent = `${vis.length} de ${lista.length} ${lista.length === 1 ? 'discurso' : 'discursos'}`;
+      caja.innerHTML = vis.map((x) => `<article class="intervencion discurso">
+        <div class="intervencion__cuerpo">
+          <div class="discurso__cab"><b><a href="#/${d.c}/sesion/${x.fecha}/transcripcion/${encodeURIComponent(x.sesion_id)}/${encodeURIComponent(x.participacion_id)}">Sesión del ${fecha(x.fecha)}</a></b></div>
+          <p class="meta">${x.tema ? `${esc(x.tema)} · ` : ''}${x.palabras.toLocaleString('es-PE')} palabras · <a href="${esc(x.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a></p>
+          ${cuerpoDiscurso(x.texto, campo.value)}
+        </div>
+      </article>`).join('') || '<p class="meta">Ningún discurso coincide con los filtros.</p>';
+      activarIntervenciones(caja);
+    };
+    campo.addEventListener('input', pintar);
+    minCampo.addEventListener('input', pintar);
+    document.getElementById('disc-limpiar')?.addEventListener('click', () => {
+      campo.value = ''; minCampo.value = minimo; pintar(); campo.focus();
+    });
+    pintar();
+  }
+
   const REL_TXT = { reunion: 'Con el parlamentario', despacho: 'Con su despacho' };
   async function visitas(d, i, m) {
     const f = await cargarFicha(d.c), vi = f.visitas, cob = vi.cobertura.filter((x) => x.leido);
@@ -1437,6 +1822,123 @@
       ctrl('q').value = b.dataset.buscar; pagina = 0; pintar();
     });
     pintar();
+  }
+
+  // --- Discursos del Pleno: buscador por bancada, tema, fechas y texto ---
+  let discursosCamaraIndice;
+  function renderDiscursoCamara(d, x, consulta = '') {
+    const m = x.parlamentario ? d.porParl[x.parlamentario] : null;
+    const nombre = x.orador || (m && m.nombre) || 'Orador no identificado';
+    const foto = m ? avatar(m, 48) : `<span class="avatar avatar--ini" style="width:48px;height:48px" aria-hidden="true">${esc(iniciales(nombre))}</span>`;
+    const nombreHtml = x.parlamentario ? `<a href="#/${d.c}/p/${esc(x.parlamentario)}">${esc(nombre)}</a>` : esc(nombre);
+    const bancada = x.grupo ? sigla(d, x.grupo) : '';
+    return `<article class="intervencion discurso">
+      <div class="intervencion__foto">${foto}</div>
+      <div class="intervencion__cuerpo">
+        <div class="discurso__cab"><b>${nombreHtml}</b>${bancada}<span class="meta">${fecha(x.fecha)} · ${x.palabras.toLocaleString('es-PE')} palabras</span></div>
+        <p class="meta">${x.tema ? `${esc(x.tema)} · ` : ''}<a href="#/${d.c}/sesion/${x.fecha}/transcripcion/${encodeURIComponent(x.sesion_id)}/${encodeURIComponent(x.participacion_id)}">Ver sesión y transcripción</a> · <a href="${esc(x.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a></p>
+        ${cuerpoDiscurso(x.texto, consulta)}
+      </div>
+    </article>`;
+  }
+  function montarDiscursosCamara(d, idx) {
+    const caja = document.getElementById('disc-camara-lista');
+    const filtros = document.getElementById('disc-camara-filtros');
+    const cuenta = document.getElementById('disc-camara-cuenta');
+    const nav = document.getElementById('disc-camara-paginas');
+    if (!caja || !filtros || !cuenta || !nav) return;
+    const datos = idx.discursos || [];
+    const claves = datos.map((x) => norm(`${x.orador || ''} ${x.tema || ''} ${x.sesion || ''} ${x.fecha} ${x.texto || ''}`));
+    const ctrl = (k) => filtros.querySelector(`[data-df="${k}"]`);
+    const minimo = idx.minimo_por_defecto ?? 0;
+    const inicial = { desde: ctrl('desde').value, hasta: ctrl('hasta').value, min: String(minimo) };
+    const conDiscurso = new Set(datos.map((x) => x.parlamentario));
+    const todosParl = d.parlamentarios.filter((m) => conDiscurso.has(m.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    const poblarParl = (grupo) => {
+      const sel = ctrl('parlamentario');
+      const actual = sel.value;
+      const lista = todosParl.filter((m) => !grupo || m.bancada === grupo);
+      sel.innerHTML = `<option value="">Todos</option>${lista.map((m) => `<option value="${esc(m.id)}">${esc(m.nombre)}</option>`).join('')}`;
+      sel.value = lista.some((m) => m.id === actual) ? actual : '';
+    };
+    poblarParl(ctrl('grupo').value);
+    const POR = 20;
+    let pagina = 0;
+    const pintar = () => {
+      let { desde, hasta } = { desde: ctrl('desde').value, hasta: ctrl('hasta').value };
+      if (desde && hasta && desde > hasta) [desde, hasta] = [hasta, desde];
+      const q = norm(ctrl('q').value.trim());
+      const grupo = ctrl('grupo').value, sesion = ctrl('sesion').value, parlamentario = ctrl('parlamentario').value;
+      const min = ctrl('min').value === '' ? 0 : Math.max(0, Number(ctrl('min').value) || 0);
+      const vis = datos.filter((x, k) => x.palabras >= min && (!q || claves[k].includes(q)) && (!grupo || x.grupo === grupo)
+        && (!parlamentario || x.parlamentario === parlamentario)
+        && (!sesion || x.sesion_id === sesion) && (!desde || x.fecha >= desde) && (!hasta || x.fecha <= hasta));
+      const total = Math.max(1, Math.ceil(vis.length / POR));
+      pagina = Math.min(pagina, total - 1);
+      cuenta.textContent = `${vis.length.toLocaleString('es-PE')} de ${datos.length.toLocaleString('es-PE')} ${datos.length === 1 ? 'discurso' : 'discursos'}${vis.length ? ` · ${pagina * POR + 1}–${Math.min(vis.length, (pagina + 1) * POR)}` : ''}`;
+      caja.innerHTML = vis.slice(pagina * POR, (pagina + 1) * POR).map((x) => renderDiscursoCamara(d, x, ctrl('q').value)).join('')
+        || '<p class="meta">Ningún discurso coincide con los filtros.</p>';
+      activarIntervenciones(caja);
+      nav.innerHTML = total > 1 ? `<button type="button" data-pag="0" ${pagina ? '' : 'disabled'} aria-label="Primera página">«</button><button type="button" data-pag="${pagina - 1}" ${pagina ? '' : 'disabled'}>‹ Anterior</button>
+        <span>Página ${pagina + 1} de ${total}</span>
+        <button type="button" data-pag="${pagina + 1}" ${pagina < total - 1 ? '' : 'disabled'}>Siguiente ›</button><button type="button" data-pag="${total - 1}" ${pagina < total - 1 ? '' : 'disabled'} aria-label="Última página">»</button>` : '';
+    };
+    const cambiarFiltro = (ev) => {
+      if (ev.target && ev.target.dataset && ev.target.dataset.df === 'grupo') return;
+      pagina = 0; pintar();
+    };
+    filtros.addEventListener('input', cambiarFiltro);
+    ctrl('grupo').addEventListener('change', () => { poblarParl(ctrl('grupo').value); pagina = 0; pintar(); });
+    filtros.querySelector('[data-dlimpiar]').addEventListener('click', () => {
+      for (const k of ['q', 'grupo', 'parlamentario', 'sesion']) ctrl(k).value = '';
+      poblarParl('');
+      ctrl('desde').value = inicial.desde; ctrl('hasta').value = inicial.hasta; ctrl('min').value = inicial.min;
+      pagina = 0; pintar();
+    });
+    nav.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-pag]');
+      if (!b || b.disabled) return;
+      pagina = +b.dataset.pag; pintar();
+      caja.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+    pintar();
+  }
+  async function discursosCamara(c) {
+    const d = await cargar(c);
+    try {
+      if (!discursosCamaraIndice) {
+        const r = await fetch('datos/discursos/indice.json', { cache: 'no-cache' });
+        if (!r.ok) throw new Error('No se encontró el índice de discursos.');
+        discursosCamaraIndice = await r.json();
+      }
+    } catch (err) {
+      return `${migas(c, ['discursos', 'Discursos'])}<h1>${CAMARAS[c]}: Discursos</h1><p class="meta">No se pudieron cargar los discursos (${esc(err.message)}).</p>`;
+    }
+    const idx = discursosCamaraIndice;
+    const datos = (idx.discursos || []).filter((x) => x.camara === c);
+    const minimo = idx.minimo_por_defecto ?? 0;
+    const fechas = [...new Set(datos.map((x) => x.fecha).filter(Boolean))].sort();
+    const minFecha = fechas[0] || '', maxFecha = fechas[fechas.length - 1] || '';
+    const sesiones = [...new Map(datos.map((x) => [x.sesion_id, x])).values()]
+      .sort((a, b) => (b.fecha + (b.numero || '')).localeCompare(a.fecha + (a.numero || '')));
+    const grupos = d.siglas.filter((s) => datos.some((x) => x.grupo === s.sigla));
+    despues.push(() => montarDiscursosCamara(d, { ...idx, discursos: datos }));
+    return `${migas(c, ['discursos', 'Discursos'])}
+      <h1>${CAMARAS[c]}: Discursos</h1>
+      <p class="meta">Intervenciones del Pleno según el Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Busca por bancada, sesión, rango de fechas o texto; cada discurso enlaza al perfil de quien lo pronunció y a la sesión donde consta.</p>
+      <div class="filtros" id="disc-camara-filtros">
+        <input type="search" data-df="q" placeholder="Buscar por texto, tema, orador o sesión" aria-label="Buscar discursos">
+        <label>Bancada <select data-df="grupo"><option value="">Todas</option>${grupos.map((s) => `<option value="${esc(s.sigla)}">${esc(s.nombre)} (${esc(s.sigla)})</option>`).join('')}</select></label>
+        <label>Congresista <select data-df="parlamentario"><option value="">Todos</option></select></label>
+        <label>Sesión <select data-df="sesion"><option value="">Todas</option>${sesiones.map((s) => `<option value="${esc(s.sesion_id)}">${esc(fecha(s.fecha))} · ${esc(s.sesion || 'Sesión')}</option>`).join('')}</select></label>
+        <label>Desde <input type="date" data-df="desde" value="${esc(minFecha)}" min="${esc(minFecha)}" max="${esc(maxFecha)}"></label>
+        <label>Hasta <input type="date" data-df="hasta" value="${esc(maxFecha)}" min="${esc(minFecha)}" max="${esc(maxFecha)}"></label>
+        <label>Mínimo de palabras <input type="number" data-df="min" value="${minimo}" min="0" step="10"></label>
+        <button type="button" class="boton-texto" data-dlimpiar>Quitar filtros</button>
+      </div>
+      <p class="meta" id="disc-camara-cuenta"></p>
+      <div id="disc-camara-lista" class="discursos-lista"></div>
+      <nav class="paginas" id="disc-camara-paginas" aria-label="Páginas de discursos"></nav>`;
   }
 
   const selector = (c, d, lista, activa) => `<nav class="bancadas-sel" aria-label="Elegir bancada o ver todos">
@@ -2378,8 +2880,8 @@
     };
     nav.innerHTML = `<div><div class="sub__grupo">
       ${enlace('', 'Análisis')}
-      ${drop('trabajo', 'Trabajo legislativo', ['trabajo', 'iniciativas', 'votaciones', 'asistencia'], [['iniciativas', 'Proyectos y mociones'], ['votaciones', 'Sesiones'], ['asistencia', 'Asistencia']])}
-      ${drop('parl', 'Parlamentarios', ['parlamentarios', 'bancadas', 'visitas', 'composicion'], [['parlamentarios', 'Parlamentarios y Bancadas'], ['composicion', 'Composición'], ['visitas', 'Visitas']])}
+      ${drop('trabajo', 'Trabajo legislativo', ['trabajo', 'iniciativas', 'votaciones', 'asistencia'], [['iniciativas', 'Proyectos y mociones'], ['votaciones', 'Sesiones y Debates'], ['asistencia', 'Asistencia']])}
+      ${drop('parl', 'Parlamentarios', ['parlamentarios', 'bancadas', 'discursos', 'visitas', 'composicion'], [['parlamentarios', 'Parlamentarios y Bancadas'], ['discursos', 'Discursos'], ['composicion', 'Composición'], ['visitas', 'Visitas']])}
       ${enlace('comisiones', 'Comisiones')}
     </div></div>`;
     nav.hidden = false;
@@ -2408,7 +2910,7 @@
 
   let ultimaVista = '';
   async function rutear() {
-    const [c, sec = '', arg, modo, extra] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+    const [c, sec = '', arg, modo, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     document.querySelectorAll('[data-cam]').forEach((a) => a.classList.toggle('activo', a.dataset.cam === c));
     const cam = CAMARAS[c] ? c : '';
     const seccion = { sesion: 'votaciones', v: 'votaciones', p: 'parlamentarios', bancadas: 'parlamentarios', estado: 'datos', proyectos: 'iniciativas', mociones: 'iniciativas' }[sec] ?? sec;
@@ -2425,10 +2927,11 @@
       else if (sec === '') html = await resumen(c);
       else if (sec === 'trabajo') html = await trabajoParlamentario(c);
       else if (sec === 'votaciones') html = await sesiones(c);
-      else if (sec === 'sesion') html = await sesion(c, arg);
+      else if (sec === 'sesion') html = await sesion(c, arg, modo, extra, extra2);
       else if (sec === 'v') html = await evento(c, arg, modo);
       else if (sec === 'asistencia') html = await asistencia(c);
       else if (esComp) html = await composicion(c, sec === 'composicion' ? arg : modo);
+      else if (sec === 'discursos') html = await discursosCamara(c);
       else if (sec === 'parlamentarios' || sec === 'bancadas') html = await parlamentarios(c, arg, modo);
       else if (sec === 'p') html = await parlamentario(c, arg, modo);
       else if (sec === 'datos' || sec === 'estado') html = await datos(c);

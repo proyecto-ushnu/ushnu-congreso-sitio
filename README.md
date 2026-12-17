@@ -1,6 +1,6 @@
 # Congreso bicameral · Ushnu
 
-Página y datos de **https://congreso.proyecto-ushnu.org**: asistencia y votaciones nominales del Senado y la Cámara de Diputados del Perú (periodo 2026–2031), leídas de las actas oficiales que publica cada cámara y enlazadas con los proyectos de ley del sistema SPLEY y las mociones de orden del día; además, comisiones, fichas, despachos y visitas.
+Página y datos de **https://congreso.proyecto-ushnu.org**: asistencia y votaciones nominales del Senado y la Cámara de Diputados del Perú (periodo 2026–2031), leídas de las actas oficiales que publica cada cámara y enlazadas con los proyectos de ley del sistema SPLEY y las mociones de orden del día; además, comisiones, fichas, despachos, visitas, transcripciones del Diario de los Debates y discursos.
 
 Este repositorio se actualiza solo: lo publican los workflows del repositorio `proyecto-ushnu/ushnu-congreso-observatorio` cada vez que guardan datos nuevos (el Pleno, cada dos horas en días hábiles; las demás fuentes, una vez al día). No se edita a mano.
 
@@ -16,6 +16,10 @@ Este repositorio se actualiza solo: lo publican los workflows del repositorio `p
 - `alianzas` (en cada cámara): coordenadas parlamentarias por periodo, calculadas por separado con MDS y PCA, en 2 y 3 dimensiones (`metodos.{mds|pca}.{2|3}.puntos` = `[índice, x, y(, z)]`), con su ajuste (MDS: estrés-1 de Kruskal y r²; PCA: varianza explicada acumulada), la bancada de cada parlamentario en la fecha de referencia y sus votos válidos.
 - `datos/{camara}-ficha.json` (se carga al abrir una ficha): biografía publicada por la cámara, comisiones y cargos, proyectos de ley con el rol de cada firmante (SPLEY), personal de cada despacho por mes y el resumen de visitas.
 - `datos/visitas/{camara}/{parlamentario}.json`: visitas registradas con el parlamentario o en su despacho (`[fecha, ingreso, salida, relación, visitante, entidad, motivo, anfitrión, cargo, edificio, lugar]`) y los eventos de su despacho con el número de invitados (sin nombres). No incluye números de documento.
+- `datos/debates/indice.json`: índice de las sesiones del **Diario de los Debates** (cámara, fecha, número y turno de sesión, nombre, PDF de origen, archivo de transcripción) y el mapa `votos`, que enlaza cada votación del observatorio con su votación del Diario (`archivo`, `votacion_id`, `sesion_id`).
+- `datos/debates/pleno/{camara}/{sesion_id}.json`: transcripción normalizada de una sesión del Pleno: `temas`, `participaciones` (`id`, `orador`, `orador_normalizado`, `rol`, `grupo` parlamentario, `cargo`, `tema_id`, `inicio`, `texto` y `parlamentario` enlazado a la ficha) y `votaciones` (asunto, resultado, totales, texto literal y, si está enlazada, `evento_id` del observatorio). Admite el campo `ambito` para otras fuentes futuras como las comisiones.
+- `datos/discursos/indice.json`: índice global de las intervenciones de diputados, diputadas, senadores, senadoras y Presidencia: `camara`, `parlamentario`, `orador`, `grupo`, `sesion_id`, `fecha`, `sesion`, `numero`, `turno`, `tema_id`, `tema`, `participacion_id`, `orden`, `inicio`, `palabras`, `texto`, `url_pdf` y `minimo_por_defecto` (0). La bancada es la de la etiqueta del orador o, si falta, la que tenía en las actas a la fecha de la sesión.
+- `datos/discursos/{camara}/{parlamentario}.json`: las mismas intervenciones agrupadas por parlamentario (`camara`, `parlamentario`, `minimo_por_defecto`, `total`, `discursos`).
 
 ## Fuentes
 
@@ -29,6 +33,7 @@ Este repositorio se actualiza solo: lo publican los workflows del repositorio `p
 | Personal de despachos | Portal de Transparencia Estándar, entidad 16, sección Personal | ingreso bruto mensual reportado; noviembre y diciembre de 2026 aún no publicados |
 | Visitas | `wb2server.congreso.gob.pe/regvisitastransparencia/` | registro de ingresos; desde el 27 de julio de 2026 |
 | Comisiones | Páginas de cada comisión, actas y hojas de asistencia; agendas del SBSC y dictámenes del SPLEY | se validan antes de publicarse |
+| Diario de los Debates | PDF del Pleno de cada cámara | transcripciones estructuradas por `congreso_bicameral.debates_fuente`; los PDF se archivan en Releases del repositorio de datos y la versión compacta se genera en `ushnu-congreso-datos/debates/compacto` |
 
 No se usa código ni diseño de otros proyectos. `unimauro/congreso-abierto-peru` (AGPL-3.0) sirvió solo como referencia de qué fuentes existen.
 

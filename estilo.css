@@ -502,3 +502,17 @@ th.n .orden { flex-direction: row-reverse; }
 #transcripcion-oficial:empty { display: none; }
 .doc-oficial { display: inline-block; padding: 4px 10px; border: 1px solid var(--azul); background: #fff; color: var(--azul); font-weight: 600; font-size: .86rem; }
 .doc-oficial:hover { background: var(--azul); color: #fff; box-shadow: none; }
+
+/* Comparar dos parlamentarios en las coordenadas */
+.micro__acciones { margin: 8px 0 2px !important; }
+.micro .boton { font: inherit; font-size: .86rem; padding: 6px 12px; border: 1px solid var(--azul); background: #fff; color: var(--azul); cursor: pointer; }
+.micro .boton:hover { background: var(--azul); color: #fff; }
+.coord-comp__aviso { margin: 10px 0 6px; padding: 9px 11px; border-left: 3px solid var(--amarillo); background: #f6f7fb; }
+.coord-comp__aviso p { margin: .25em 0; }
+.coord-comp__vs { margin: 2px 0 !important; padding-left: 56px; }
+.coord-comp__resumen { margin: 10px 0 2px; padding-top: 8px; border-top: 1px solid var(--linea); }
+.coord-comp__votos { margin: 4px 0 8px; padding-left: 1.25em; }
+.coord-comp__votos li { padding: 5px 0; border-bottom: 1px solid var(--linea); }
+.coord-comp__votos a { color: var(--azul); }
+.coord-comp__mas { margin-top: 4px; }
+.coord-comp__mas summary { margin-top: .6em; color: var(--azul); }

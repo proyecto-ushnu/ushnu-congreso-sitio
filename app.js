@@ -1288,7 +1288,7 @@
       const [metodo, dimsTxt] = (modo || 'mds-2d').split('-');
       const met = metodo === 'pca' ? 'pca' : 'mds', dims = dimsTxt === '3d' ? '3' : '2';
       const ruta = (mv, dv) => `#/${c}/comisiones/${com.id}/${mv}-${dv}d`;
-      despues.push(() => montarCoordenadas(d, w, met, dims));
+      despues.push(() => montarCoordenadas(d, w, met, dims, info));
       mapa = `${titulo('h3', 'Coordenadas', '<p>Igual que las coordenadas parlamentarias de la cámara (ver el <a href="#/' + c + '/analisis">análisis parlamentario</a>), solo con las votaciones elegibles de esta comisión. Cada punto es un parlamentario; estar cerca significa votar parecido.</p>')}
         <div class="controles"><div class="botones" role="group" aria-label="Método">${[['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(k, dims)}" aria-current="${k === met}">${t}</a>`).join('')}</div>
         <div class="botones" role="group" aria-label="Dimensiones">${[['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(met, k)}" aria-current="${k === dims}">${t}</a>`).join('')}</div>
@@ -2065,7 +2065,7 @@
   }
   const nombreSigla = (d, s) => d.siglas.find((x) => x.sigla === s)?.nombre || s || 'sin bancada';
   // ctx = {fecha, letra (bancada en esa fecha), validos, votaciones}
-  function microficha(d, i, ctx) {
+  function microficha(d, i, ctx, conComparar = true) {
     const m = d.parlamentarios[i];
     const sHist = ctx.letra && ctx.letra !== '-' ? d.siglas[ctx.letra.charCodeAt(0) - 65].sigla : '';
     const actual = m.bancada !== sHist ? `<p class="meta">Bancada actual: ${esc(nombreSigla(d, m.bancada))} <span class="etq">actual, no la del mapa</span></p>` : '';
@@ -2073,7 +2073,8 @@
       <p class="meta">${CAMARAS[d.c]} · ${esc(m.representa || m.distrito)}</p></div></div>
       <p><span class="punto" style="background:${d.color[sHist] || '#ccc'}"></span> ${esc(nombreSigla(d, sHist))} <span class="meta">al ${fecha(ctx.fecha)}</span></p>${actual}
       <p class="meta">${ctx.validos} votos válidos (Sí, No o Abstención) de ${ctx.votaciones} votaciones informativas usadas en este mapa</p>${juntosHtml(d, ctx)}
-      <p><a href="#/${d.c}/p/${m.id}">Ver ficha</a></p>`;
+      <p><a href="#/${d.c}/p/${m.id}">Ver ficha</a></p>
+      ${conComparar ? `<p class="micro__acciones"><button type="button" class="boton" data-comparar="${i}">Comparar con otro parlamentario</button></p>` : ''}`;
   }
 
   // Quienes ocupan exactamente el mismo lugar del mapa comparten un punto (con gajos por bancada y un número).
@@ -2296,22 +2297,17 @@
       ? `Varianza explicada acumulada de las ${dims} componentes visibles: ${pctN(r.varianza)} (con ${dims === '2' ? 3 : 2}: ${pctN(otra.varianza)}).`
       : `Estrés-1 de Kruskal: ${r.estres.toFixed(3).replace('.', ',')} (con ${dims === '2' ? 3 : 2} dimensiones: ${otra.estres.toFixed(3).replace('.', ',')}); r² entre distancias de voto y del mapa: ${r.r2.toFixed(3).replace('.', ',')}. No es varianza explicada.`;
     const enMapa = new Set(r.puntos.map((p) => p[0]));
-    const porBancada = {};
-    r.puntos.forEach(([i]) => { const b = w.bancadas[i], s = b === '-' ? '' : d.siglas[b.charCodeAt(0) - 65].sigla; (porBancada[s] = porBancada[s] || []).push(i); });
-    const lista = d.siglas.filter((s) => porBancada[s.sigla]).map((s) => `<li><span class="punto" style="background:${s.color}"></span> ${esc(s.nombre)} (${s.sigla}) <b>${porBancada[s.sigla].length}</b>
-      <ul class="coord-lista">${porBancada[s.sigla].sort((a, b) => d.parlamentarios[a].nombre.localeCompare(d.parlamentarios[b].nombre)).map((i) => `<li><button type="button" data-coord="${i}">${esc(d.parlamentarios[i].nombre)}</button></li>`).join('')}</ul></li>`).join('');
     // En una comisión, fuera del mapa solo cuentan sus votantes, no el resto de la cámara.
     const fuera = d.parlamentarios.filter((_, i) => !enMapa.has(i) && (!String(w.id).startsWith('com-') || w.validos[i] > 0));
     return `<div class="coord" data-metodo="${metodo}" data-dims="${dims}">
       <div class="coord__lienzo" id="coord-lienzo"></div>
       <div class="coord__lado"><div id="coord-ficha" class="micro en-lado" role="region" aria-label="Parlamentario seleccionado" aria-live="polite" hidden></div><p class="meta">Bancada de cada punto: la que tenía al ${fecha(w.referencia)}, última votación del periodo.</p>
-        <details class="coord__acc"><summary>Lista de parlamentarios del mapa (${r.puntos.length})</summary><ul class="leyenda">${lista}</ul>
-        ${fuera.length ? `<p class="meta">Fuera del mapa por no compartir al menos tres votaciones válidas con los demás: ${fuera.map((m) => esc(m.nombre)).join('; ')}.</p>` : ''}</details>
+        ${fuera.length ? `<p class="meta">Fuera del mapa por no compartir al menos tres votaciones válidas con los demás: ${fuera.map((m) => esc(m.nombre)).join('; ')}.</p>` : ''}
       </div></div>
       <p class="meta">${ajuste}</p>${seccionPares(d, w)}`;
   }
 
-  function montarCoordenadas(d, w, metodo, dims) {
+  function montarCoordenadas(d, w, metodo, dims, vots) {
     const caja = document.getElementById('coord-lienzo');
     if (!caja) return;
     const r = w.metodos[metodo][dims];
@@ -2336,23 +2332,105 @@
     const ctx = (i) => ({ fecha: w.referencia, letra: w.bancadas[i], validos: w.validos[i], votaciones: w.votaciones, juntos: lugares[lugarDe[i]].ids.filter((j) => j !== i), lugar: lugarDe[i], bancadas: w.bancadas });
     r.puntos.forEach(([i]) => foto(d.parlamentarios[i].foto));  // miniaturas (~5 KB) precargadas: la microficha sale con foto
     const grupo = (k) => grupoHtml(d, w, lugares[k].ids);
+    // Votaciones informativas de esta ventana (las mismas del mapa) para comparar dos parlamentarios.
+    const votosInfo = vots || votosVentana(d, w) || [];
+    const esComision = !(d.alianzas || []).some((x) => x.id === w.id);
+    const urlVoto = (e) => (esComision ? `#/${d.c}/comisiones/${w.id}/v/${e.id}` : `#/${d.c}/v/${e.id}`);
+    const comparar = (a, b) => {
+      const iguales = [], distintos = [];
+      let comunes = 0;
+      for (const e of votosInfo) {
+        const va = e.v[a], vb = e.v[b];
+        if (!'SNA'.includes(va) || !'SNA'.includes(vb)) continue;
+        comunes++;
+        if (va === vb) iguales.push(e); else distintos.push(e);
+      }
+      const porFecha = (x, y) => (y.fecha + (y.hora || '') + y.id).localeCompare(x.fecha + (x.hora || '') + x.id);
+      iguales.sort(porFecha); distintos.sort(porFecha);
+      return { comunes, iguales, distintos };
+    };
+    const personaCmpHtml = (i) => {
+      const m = d.parlamentarios[i], s = siglaEn(d, w.bancadas, i);
+      return `<div class="micro__cab">${avatar(m, 44)}<div><p class="micro__nom"><a href="#/${d.c}/p/${m.id}">${esc(m.nombre)}</a></p>
+        <p class="meta"><span class="punto" style="background:${d.color[s] || '#ccc'}"></span> ${esc(s ? nombreSigla(d, s) : 'sin bancada')}</p></div></div>`;
+    };
+    const votosCmpHtml = (lista, tipo) => {
+      if (!lista.length) return `<p class="meta">No hay votaciones informativas de este periodo en que ${tipo === 'C' ? 'coincidieran' : 'votaran distinto'}.</p>`;
+      const fila = (e) => `<li><a href="${urlVoto(e)}">${esc(corto(legible(e.asunto, e.presidente) || 'Votación', 200))}</a><br><span class="meta">${fecha(e.fecha)}${e.hora ? `, ${esc(e.hora)}` : ''}${e.sesion ? ` · sesión ${esc(e.sesion)}` : ''}</span></li>`;
+      return `<ol class="coord-comp__votos">${lista.slice(0, 3).map(fila).join('')}</ol>`;
+    };
+    const comparacionHtml = (estado) => {
+      const { a, b, filtro } = estado, c = comparar(a, b), dec = c.comunes >= 3;
+      const dist = dec ? 1 - c.iguales.length / c.comunes : null;
+      return `${personaCmpHtml(a)}<p class="meta coord-comp__vs">comparado con</p>${personaCmpHtml(b)}
+        <div class="coord-comp__resumen">
+          ${dec ? `<p><b>Distancia: ${dist.toFixed(3).replace('.', ',')}</b> <span class="meta">(1 − proporción de votos iguales)</span></p>
+            <p>Votaron igual en <b>${c.iguales.length}</b> de <b>${c.comunes}</b> votaciones informativas que ambos votaron: <b>${pctPar([c.iguales.length, c.comunes])}</b> de coincidencia.</p>`
+            : `<p class="meta">Tienen ${c.comunes} votación${c.comunes === 1 ? '' : 'es'} informativa${c.comunes === 1 ? '' : 's'} en común: hacen falta al menos 3 para calcular la distancia.</p>`}
+          <p class="meta">${c.iguales.length} votaciones en que coinciden · ${c.distintos.length} en que votan distinto, de las votaciones informativas que ambos votaron.</p>
+        </div>
+        <div class="botones" role="group" aria-label="Votaciones en que coinciden o votan distinto"><button type="button" data-cmp-filtro="C" aria-pressed="${filtro === 'C'}">Coinciden (${c.iguales.length})</button><button type="button" data-cmp-filtro="D" aria-pressed="${filtro === 'D'}">Votan distinto (${c.distintos.length})</button></div>
+        ${votosCmpHtml(filtro === 'C' ? c.iguales : c.distintos, filtro)}
+        <p class="micro__acciones"><button type="button" class="boton" data-comparar="${a}">Comparar con otro parlamentario</button></p>`;
+    };
     let vista = null;
+    let cmp = null;  // {a, b, filtro} mientras se elige el segundo parlamentario o se muestra la comparación
+    // En pantallas anchas la ficha seleccionada queda en la columna derecha y el cursor sigue mostrando microfichas.
+    const panel = document.getElementById('coord-ficha');
+    const enLado = () => panel && getComputedStyle(panel.parentNode.parentNode).gridTemplateColumns.split(' ').length > 1;
+    const liberarLado = () => { cmp = null; panel.classList.remove('coord__cmp'); panel.hidden = true; panel.innerHTML = ''; panel.dataset.sel = ''; micro.alLiberar(); };
+    const abrirPanel = (html, sel, k) => {
+      cerrarMicro(true);
+      if (typeof sel === 'number') coordSel[d.c] = sel; else delete coordSel[d.c];
+      vista.marcarLugar(k);
+      panel.innerHTML = `<button class="micro__x" type="button" aria-label="Quitar la selección" title="Quitar la selección">×</button><div class="micro__in">${html}</div>`;
+      panel.hidden = false; panel.dataset.sel = String(sel);
+      panel.querySelector('.micro__x').addEventListener('click', () => { cmp = null; liberarLado(); });
+      cablear(panel);
+    };
+    const fijarLadoHtml = (html, sel, k) => { cmp = null; abrirPanel(html, sel, k); };
+    const fijarLado = (i) => fijarLadoHtml(microficha(d, i, ctx(i)), i, lugarDe[i]);
+    const renderComparacion = () => {
+      const estado = cmp;
+      abrirPanel(comparacionHtml(estado), 'cmp', lugarDe[estado.b]);
+      cmp = estado;
+      panel.classList.add('coord__cmp');
+    };
+    const iniciarComparacion = (a) => {
+      const html = `${microficha(d, a, ctx(a), false)}<div class="coord-comp__aviso"><p><b>Comparando.</b> Haz clic en otro parlamentario del mapa para ver la distancia entre ambos y sus últimas votaciones informativas en que coinciden o votan distinto.</p>
+        <p class="meta">Si eliges un punto con número, reúne a varios parlamentarios: podrás escoger a uno.</p>
+        <button type="button" class="boton" data-cmp-cancel>Cancelar</button></div>`;
+      abrirPanel(html, 'cmp-pend', lugarDe[a]);
+      cmp = { a, b: null, filtro: 'C' };
+      panel.classList.add('coord__cmp');
+      if (!enLado()) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
     // Botones dentro de las tarjetas: un nombre abre su tarjeta; «ver el grupo», la del lugar compartido.
     const cablear = (el) => {
       el.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => desdeLista(+b.dataset.sel)));
       el.querySelectorAll('[data-grupo]').forEach((b) => b.addEventListener('click', () => { const k = +b.dataset.grupo, p = vista.pantallaLugar(k); seleccionarGrupo(k, p[0], p[1]); }));
+      el.querySelectorAll('[data-comparar]').forEach((b) => b.addEventListener('click', () => iniciarComparacion(+b.dataset.comparar)));
+      el.querySelectorAll('[data-cmp-cancel]').forEach((b) => b.addEventListener('click', () => { cmp = null; liberarLado(); }));
+      el.querySelectorAll('[data-cmp-filtro]').forEach((b) => b.addEventListener('click', () => { if (!cmp) return; cmp.filtro = b.dataset.cmpFiltro; renderComparacion(); }));
     };
     const abrir = (html, x, y, fijo, id) => { abrirMicro(html, x, y, fijo, id); cablear(micro.el); };
     const posar = (k, x, y) => {
       clearTimeout(micro.tSalir); clearTimeout(micro.tPosar);
-      if (micro.fijo) return;
+      if (micro.fijo || (cmp && !cmp.b)) return;
       const L = lugares[k];
-      micro.tPosar = setTimeout(() => (L.ids.length > 1 ? abrir(grupo(k), x, y, false, 'g' + k) : abrir(microficha(d, L.ids[0], ctx(L.ids[0])), x, y, false, L.ids[0])), 600);
+      micro.tPosar = setTimeout(() => (L.ids.length > 1 ? abrir(grupo(k), x, y, false, 'g' + k) : abrir(microficha(d, L.ids[0], ctx(L.ids[0]), false), x, y, false, L.ids[0])), 600);
     };
     const salir = () => { clearTimeout(micro.tPosar); if (!micro.fijo) micro.tSalir = setTimeout(() => cerrarMicro(), 300); };
     const seleccionar = (i, x, y) => {
       if (i === null || i === undefined) return;
+      if (cmp && !cmp.b) {  // segundo clic de «Comparar con otro parlamentario»
+        if (i === cmp.a) return;
+        cmp.b = i;
+        renderComparacion();
+        return;
+      }
       if (enLado()) { if (!panel.hidden && panel.dataset.sel === String(i)) liberarLado(); else fijarLado(i); return; }
+      cmp = null;
       if (micro.fijo && micro.i === i) { cerrarMicro(true); return; }
       coordSel[d.c] = i; vista.marcar(i);
       abrir(microficha(d, i, ctx(i)), x, y, true, i);
@@ -2360,33 +2438,27 @@
     const seleccionarGrupo = (k, x, y) => {
       const L = lugares[k];
       if (L.ids.length === 1) { seleccionar(L.ids[0], x, y); return; }
+      if (cmp && !cmp.b) {
+        const estado = cmp;
+        const html = `<div class="coord-comp__aviso"><p><b>Comparando.</b> Este punto reúne a ${L.ids.length} parlamentarios: elige con quién comparar.</p><button type="button" class="boton" data-cmp-cancel>Cancelar</button></div>${grupo(k)}`;
+        abrirPanel(html, 'cmp-pend', k);
+        cmp = estado;
+        panel.classList.add('coord__cmp');
+        return;
+      }
       if (enLado()) { if (!panel.hidden && panel.dataset.sel === 'g' + k) liberarLado(); else fijarLadoHtml(grupo(k), 'g' + k, k); return; }
+      cmp = null;
       if (micro.fijo && micro.i === 'g' + k) { cerrarMicro(true); return; }
       delete coordSel[d.c]; vista.marcarLugar(k);
       abrir(grupo(k), x, y, true, 'g' + k);
     };
     const alClic = (k, x, y) => { if (k !== null && k !== undefined) seleccionarGrupo(k, x, y); };
     micro.alLiberar = () => { delete coordSel[d.c]; vista && vista.marcarLugar(null); };
-    // En pantallas anchas la ficha seleccionada queda en la columna derecha y el cursor sigue mostrando microfichas.
-    const panel = document.getElementById('coord-ficha');
-    const enLado = () => panel && getComputedStyle(panel.parentNode.parentNode).gridTemplateColumns.split(' ').length > 1;
-    const liberarLado = () => { panel.hidden = true; panel.innerHTML = ''; panel.dataset.sel = ''; micro.alLiberar(); };
-    const fijarLadoHtml = (html, sel, k) => {
-      cerrarMicro(true);
-      if (typeof sel === 'number') coordSel[d.c] = sel; else delete coordSel[d.c];
-      vista.marcarLugar(k);
-      panel.innerHTML = `<button class="micro__x" type="button" aria-label="Quitar la selección" title="Quitar la selección">×</button><div class="micro__in">${html}</div>`;
-      panel.hidden = false; panel.dataset.sel = String(sel);
-      panel.querySelector('.micro__x').addEventListener('click', liberarLado);
-      cablear(panel);
-    };
-    const fijarLado = (i) => fijarLadoHtml(microficha(d, i, ctx(i)), i, lugarDe[i]);
     if (panel) micro.alEscape = () => { if (!panel.hidden && panel.isConnected) { liberarLado(); return true; } };
     const desdeLista = (i) => {
       const p = vista.pantallaLugar(lugarDe[i]) || [innerWidth / 2, innerHeight / 3];
       seleccionar(i, p[0], p[1]);
     };
-    document.querySelectorAll('[data-coord]').forEach((b) => b.addEventListener('click', () => desdeLista(+b.dataset.coord)));
     coordElegir = (i) => { if (lugarDe[i] !== undefined) desdeLista(i); };
     if (w.pares) montarPares(d, w);
     const reabrir = () => { const i = coordSel[d.c]; if (i !== undefined && lugarDe[i] !== undefined) { if (enLado()) { fijarLado(i); return; } vista.marcar(i); const p = vista.pantallaLugar(lugarDe[i]); if (p) abrir(microficha(d, i, ctx(i)), p[0], p[1], true, i); } };
@@ -2741,12 +2813,12 @@
     const selector = ws.map((x) => `<a class="boton" href="${ruta(x.id, met, dims)}" aria-current="${x === w}">${x.etiqueta}</a>`).join('');
     const selMet = [['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, k, dims)}" aria-current="${k === met}">${t}</a>`).join('');
     const selDim = [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
-    if (w) despues.push(() => montarCoordenadas(d, w, met, dims));
+    if (w) despues.push(() => montarCoordenadas(d, w, met, dims, votosVentana(d, w)));
     return `<p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 15.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
         <p><b>PCA</b> (componentes principales) se aplica a la matriz de distancias; ahí sí se informa la varianza explicada acumulada de las componentes visibles.</p>
-        <p>Por convención, la vista inicial pone a Fuerza Popular a la derecha (se invierte el eje X si hace falta). Rotar la vista 3D no cambia las coordenadas; «Restablecer vista» vuelve a esa orientación. Es el mismo método del análisis del Congreso 2021–2026 de Ushnu.</p><p><b>Uso</b>: posa el cursor sobre un punto para ver su microficha y haz clic para fijarla. Acerca con los botones, la rueda del ratón o dos dedos; ${dims === '3' ? 'arrastra para girar' : 'una vez acercado, arrastra para desplazarte; doble clic acerca en ese punto'}.</p>`, ' id="coordenadas"')}
+        <p>Por convención, la vista inicial pone a Fuerza Popular a la derecha (se invierte el eje X si hace falta). Rotar la vista 3D no cambia las coordenadas; «Restablecer vista» vuelve a esa orientación. Es el mismo método del análisis del Congreso 2021–2026 de Ushnu.</p><p><b>Uso</b>: posa el cursor sobre un punto para ver su microficha y haz clic para fijarla. Con la tarjeta abierta, «Comparar con otro parlamentario» espera a que hagas clic en otro punto del mapa y muestra su distancia de voto, su coincidencia y las últimas votaciones informativas en que coinciden o votan distinto. Acerca con los botones, la rueda del ratón o dos dedos; ${dims === '3' ? 'arrastra para girar' : 'una vez acercado, arrastra para desplazarte; doble clic acerca en ese punto'}.</p>`, ' id="coordenadas"')}
       ${ws.length ? `<div class="controles"><div class="botones" role="group" aria-label="Periodo">${selector}</div>
         <div class="botones" role="group" aria-label="Método">${selMet}</div><div class="botones" role="group" aria-label="Dimensiones">${selDim}</div>
         <div class="zoom" role="group" aria-label="Acercar o alejar"><button type="button" data-cam3="mas" aria-label="Acercar" title="Acercar (también con la rueda del ratón)">+</button><button type="button" data-cam3="menos" aria-label="Alejar" title="Alejar">−</button><button type="button" data-cam3="reset" aria-label="Restablecer vista" title="Restablecer vista">↺</button></div></div>

@@ -2397,7 +2397,7 @@
       panel.classList.add('coord__cmp');
     };
     const iniciarComparacion = (a) => {
-      const html = `${microficha(d, a, ctx(a), false)}<div class="coord-comp__aviso"><p><b>Comparando.</b> Haz clic en otro parlamentario del mapa para ver la distancia entre ambos y sus últimas votaciones informativas en que coinciden o votan distinto.</p>
+      const html = `${microficha(d, a, ctx(a), false)}<div class="coord-comp__aviso"><p><b>Comparando.</b> Elige otro parlamentario en el mapa para ver la distancia entre ambos y sus últimas votaciones informativas en que coinciden o votan distinto.</p>
         <p class="meta">Si eliges un punto con número, reúne a varios parlamentarios: podrás escoger a uno.</p>
         <button type="button" class="boton" data-cmp-cancel>Cancelar</button></div>`;
       abrirPanel(html, 'cmp-pend', lugarDe[a]);
@@ -2464,23 +2464,28 @@
     const reabrir = () => { const i = coordSel[d.c]; if (i !== undefined && lugarDe[i] !== undefined) { if (enLado()) { fijarLado(i); return; } vista.marcar(i); const p = vista.pantallaLugar(lugarDe[i]); if (p) abrir(microficha(d, i, ctx(i)), p[0], p[1], true, i); } };
 
     if (dims === '2') {
-      const W = 640, H = 460, m = 22, S = (W - 2 * m) / 2.1, Sy = (H - 2 * m) / 2.1;
+      // En pantallas angostas se usa un lienzo casi cuadrado: puntos, etiquetas y áreas táctiles más grandes.
+      const estrecho = caja.clientWidth > 0 && caja.clientWidth < 520;
+      const W = estrecho ? 420 : 640, H = estrecho ? 420 : 460, m = 22, S = (W - 2 * m) / 2.1, Sy = (H - 2 * m) / 2.1;
       const clave = `${d.c}-${w.id}-${metodo}`;
       const z = (coordZoom[clave] = coordZoom[clave] || { k: 1, x0: 0, y0: 0 });  // se conserva al volver a esta vista
       const px = (x) => W / 2 + (x - z.x0) * z.k * S, py = (y) => H / 2 - (y - z.y0) * z.k * Sy;
-      const RG = 8.5;  // radio de un lugar compartido (uno solo: 6,5)
+      const RS = estrecho ? 9.5 : 6.5;  // radio de un lugar con un solo parlamentario
+      const RG = estrecho ? 12 : 8.5;   // radio de un lugar compartido
+      const toque = (r) => estrecho ? `<circle class="toque" r="${r}" fill="transparent"/>` : '';
       const gajo = (a0, a1, color) => {
         const p = (a) => `${(RG * Math.cos(a)).toFixed(2)} ${(RG * Math.sin(a)).toFixed(2)}`;
         return `<path d="M0 0L${p(a0)}A${RG} ${RG} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1)}Z" fill="${color}"/>`;
       };
       const dibujo = (L) => {
-        if (L.ids.length === 1) return `<g class="lugar" data-k="${L.k}"><circle r="6.5" fill="${colorDe(L.ids[0])}" stroke="#fff" stroke-width="2"/></g>`;
+        if (L.ids.length === 1) return `<g class="lugar" data-k="${L.k}">${toque(RS + 9)}<circle r="${RS}" fill="${colorDe(L.ids[0])}" stroke="#fff" stroke-width="2"/></g>`;
         let a = -Math.PI / 2;
         const tot = L.ids.length;
         const gajos = L.gajos.length === 1 ? `<circle r="${RG}" fill="${L.gajos[0][0]}"/>`
           : L.gajos.map(([color, n]) => { const a0 = a; a += (2 * Math.PI * n) / tot; return gajo(a0, a, color); }).join('');
-        return `<g class="lugar grupo" data-k="${L.k}">${gajos}<circle r="${RG}" fill="none" stroke="#fff" stroke-width="2"/>`
-          + `<circle class="insignia" cx="8" cy="-8" r="6.5"/><text class="insignia-n" x="8" y="-8" dy=".35em" text-anchor="middle">${tot}</text></g>`;
+        const bi = RG - 0.5, ir = estrecho ? 8 : 6.5;
+        return `<g class="lugar grupo" data-k="${L.k}">${toque(RG + 8)}${gajos}<circle r="${RG}" fill="none" stroke="#fff" stroke-width="2"/>`
+          + `<circle class="insignia" cx="${bi}" cy="${-bi}" r="${ir}"/><text class="insignia-n" x="${bi}" y="${-bi}" dy=".35em" text-anchor="middle">${tot}</text></g>`;
       };
       const pts = lugares.map(dibujo).join('');
       const cent = {};
@@ -2523,7 +2528,8 @@
           // El marcado va al final del grupo: en SVG se pinta encima de los puntos vecinos.
           if (n.nextSibling) n.parentNode.appendChild(n);
           const L = lugares[k];
-          sel.setAttribute('r', L.ids.length > 1 ? 12 : 10);
+          const sr = estrecho ? 14 : 10;
+          sel.setAttribute('r', L.ids.length > 1 ? sr + 2 : sr);
           sel.setAttribute('cx', px(L.x).toFixed(1)); sel.setAttribute('cy', py(L.y).toFixed(1));
         },
         marcar(i) { this.marcarLugar(i === null ? null : lugarDe[i]); },
@@ -2568,7 +2574,7 @@
       return;
     }
     caja.innerHTML = '<p class="meta">Cargando la vista 3D…</p>';
-    import('./coord3d.js?v=20261216b').then(({ montar }) => {
+    import('./coord3d.js?v=20261217i').then(({ montar }) => {
       if (!caja.isConnected) return;
       caja.innerHTML = '';
       const v3 = montar(caja, lugares.map((L) => ({ i: L.k, x: L.x, y: L.y, z: L.z, n: L.ids.length, gajos: L.gajos })), {
@@ -2957,16 +2963,26 @@
       ${enlace('comisiones', 'Comisiones')}
     </div></div>`;
     nav.hidden = false;
+    const cerrarMenus = () => {
+      nav.querySelectorAll('.sub__menu').forEach((m) => { m.hidden = true; });
+      nav.querySelectorAll('.sub__btn').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    };
     nav.querySelectorAll('.sub__btn').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const menu = document.getElementById(btn.getAttribute('aria-controls'));
         const abrir = menu.hidden;
-        nav.querySelectorAll('.sub__menu').forEach((m) => { m.hidden = true; });
-        nav.querySelectorAll('.sub__btn').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+        cerrarMenus();
         if (abrir) { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); }
       });
     });
+    nav.querySelectorAll('.sub__menu a').forEach((a) => a.addEventListener('click', cerrarMenus));
+    // En móvil el menú de secciones se desplaza en horizontal: deja visible la sección activa.
+    const activo = nav.querySelector('a[aria-current="page"], .sub__btn.activo');
+    if (activo && nav.scrollWidth > nav.clientWidth) {
+      const r = activo.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+      if (r.left < nr.left || r.right > nr.right) nav.scrollLeft += r.left - nr.left - 16;
+    }
   }
   document.addEventListener('click', (ev) => {
     if (!ev.target.closest('.sub__drop')) {
@@ -3018,6 +3034,13 @@
       html = `<h1>No se pudieron cargar los datos</h1><p>${esc(err.message)}</p>`;
     }
     app.innerHTML = html;
+    // En móvil las pestañas se desplazan en horizontal: deja visible la pestaña activa.
+    app.querySelectorAll('.pestanas').forEach((nav) => {
+      const act = nav.querySelector('[aria-current="page"]');
+      if (!act || nav.scrollWidth <= nav.clientWidth) return;
+      const r = act.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+      if (r.left < nr.left || r.right > nr.right) nav.scrollLeft += r.left - nr.left - 16;
+    });
     app.querySelector('[data-dir-sup]')?.addEventListener('change', (ev) => {
       app.querySelectorAll('[data-dir-sup-fila]').forEach((tr) => { tr.hidden = !ev.target.checked; });
     });

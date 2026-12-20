@@ -32,7 +32,8 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   linea(new THREE.Vector3(0, 0, -1.1), new THREE.Vector3(0, 0, 1.1));
   escena.add(ejes);
 
-  const geo = new THREE.SphereGeometry(0.035, 16, 12);
+  const movil = caja.clientWidth > 0 && caja.clientWidth < 520;
+  const geo = new THREE.SphereGeometry(movil ? 0.045 : 0.035, 16, 12);
   // Un lugar compartido por varios parlamentarios (p.n > 1) es un disco que siempre mira a la cámara, con un gajo
   // por bancada y el número de parlamentarios; así ninguno tapa al otro.
   const disco = (p) => {
@@ -52,7 +53,7 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     const tex = new THREE.CanvasTexture(lz);
     tex.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaTest: 0.5 }));
-    s.scale.set(0.11, 0.11, 1);
+    s.scale.set(movil ? 0.14 : 0.11, movil ? 0.14 : 0.11, 1);
     return s;
   };
   const mallas = puntos.map((p) => {
@@ -62,6 +63,16 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     m.userData.escala = m.scale.x;
     escena.add(m);
     return m;
+  });
+  // Esferas invisibles más grandes que los puntos visibles: facilitan tocar un punto en el celular.
+  const geoToque = new THREE.SphereGeometry(0.09, 8, 6);
+  const matToque = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const objetivos = puntos.map((p) => {
+    const h = new THREE.Mesh(geoToque, matToque);
+    h.position.set(p.x, p.y, p.z);
+    h.userData.i = p.i;
+    escena.add(h);
+    return h;
   });
   // Selección: un círculo plano negro que siempre mira a la cámara (sprite), visible aunque otro punto lo tape.
   const lienzoAnillo = document.createElement('canvas');
@@ -107,7 +118,7 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     const r = renderer.domElement.getBoundingClientRect();
     raton.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     rayo.setFromCamera(raton, camara);
-    const hit = rayo.intersectObjects(mallas)[0];
+    const hit = rayo.intersectObjects(objetivos)[0];
     return hit ? hit.object.userData.i : null;
   }
   // Un arrastre (más de 6 px) nunca cuenta como clic: así rotar no abre fichas.
@@ -155,7 +166,7 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
     acercar, marcar, pantalla,
     destruir() {
       vivo = false; window.removeEventListener('resize', alCambiar); controles.dispose();
-      geo.dispose(); mallas.forEach((m) => { m.material.map?.dispose(); m.material.dispose(); }); renderer.dispose(); renderer.domElement.remove();
+      geo.dispose(); geoToque.dispose(); matToque.dispose(); mallas.forEach((m) => { m.material.map?.dispose(); m.material.dispose(); }); renderer.dispose(); renderer.domElement.remove();
     },
   };
 }

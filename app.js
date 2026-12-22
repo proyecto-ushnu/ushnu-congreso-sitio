@@ -876,13 +876,13 @@
         <span class="hito__tramo">${n === null ? '' : sig ? enDias(n) : `hasta hoy: ${n === 0 ? '0 días' : enDias(n)}`}</span>
         <span class="hito__t">${etq}</span><time datetime="${h.f}">${dia(h.f)}</time>${notas.map((x) => `<span class="hito__d">${x}</span>`).join('')}</li>`;
     });
-    const pend = falta.map((x) => `<li class="hito hito--falta"><span class="hito__tramo"></span><span class="hito__t">${esc(x)}</span><span class="hito__d">aún no consta</span></li>`);
+    const pend = falta.map((x) => `<li class="hito hito--falta"><span class="hito__tramo"></span><span class="hito__t">${esc(x)}<span class="sr"> (aún no consta)</span></span></li>`);
     return `<ol class="tramite" aria-label="Hitos del trámite">${items.join('')}${pend.join('')}</ol>`;
   }
   const AYUDA_TRAMITE = `<p>Hitos con la fecha en que los registró la fuente: el <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> para los proyectos y el <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a> para las mociones. El registro puede ser algo posterior al hecho.</p>
     <p>Entre un hito y otro se ven los días que pasaron. Varios registros seguidos del mismo hito se juntan en uno, con la fecha del primero.</p>
     <p>Un proyecto que pasa a la otra cámara recibe otro número. Se muestran juntos los dos expedientes cuando el SPLEY dice cuál corresponde a cuál, o cuando se remitieron con el mismo oficio.</p>
-    <p><b>Con contorno punteado</b>: pasos habituales que aún no constan. Son orientativos, porque hay proyectos exonerados de alguno.</p>`;
+    <p><b>En gris</b>: pasos habituales que aún no constan. Son orientativos, porque hay proyectos exonerados de alguno.</p>`;
   // Barra de las iniciativas de una votación: se rellena cuando llega hitos.json.
   function ponerBarras() {
     const cajas = [...document.querySelectorAll('[data-tramite]')];
@@ -902,6 +902,99 @@
     return `${titulo('h2', 'Trámite', AYUDA_TRAMITE)}${xs.length > 2 ? `<details class="tramite-caja"><summary>Ver el trámite de las ${xs.length} iniciativas de esta votación</summary>${cajas}</details>` : cajas}`;
   }
 
+  // ---------- Cuánto tarda: la iniciativa entre las comparables ----------
+  const CAMARA_DE = { S: 'del Senado', CD: 'de Diputados', CR: 'presentados al Congreso en conjunto' };
+  const ORIGEN = { ejecutivo: ' presentados por el Ejecutivo', remitido: ' remitidos por la otra cámara', demas: ' no presentados por el Ejecutivo', congreso: '' };
+  const sufijo = (id) => id.split('-').pop();
+  // Tramos: [clave, opción, qué se espera (para «ya tenía…»), título de los que llegaron, título de los que esperan]
+  const TRAMOS = [
+    ['dictamen', 'Hasta el dictamen', 'ya tenía dictamen', 'Con dictamen', 'Sin dictamen todavía', 'ya tenían dictamen'],
+    ['pleno', 'Hasta la decisión del Pleno', 'ya tenía la decisión del Pleno', 'Aprobados o rechazados por el Pleno', 'Sin decisión del Pleno todavía', 'ya tenían la decisión del Pleno'],
+    ['publicacion', 'Hasta la publicación', 'ya estaba publicado', 'Publicados', 'Sin publicar todavía', 'ya estaban publicados'],
+  ];
+  const TRAMO_MOC = ['fin', '', 'ya había terminado', 'Terminadas', 'Siguen abiertas', 'ya habían terminado'];
+  // Comparables de una iniciativa: { yo: {d, ab}, xs: [{d, ab, edad}], fuera, grupo }. `edad`: días desde la presentación.
+  function comparables(H, tipo, id, tramo) {
+    const hoy = fechaLima(H.actualizado), xs = [];
+    let fuera = 0, yo = null, grupo;
+    const sumar = (k, dur, h, propio) => {
+      if (!dur) { fuera += 1; return; }
+      const x = { d: dur[0], ab: !!dur[1], edad: diasEntre(h[0].f, hoy) };
+      xs.push(x); if (propio) yo = x;
+    };
+    if (tipo === 'moc') {
+      const m = mociones[id];
+      for (const [k, x] of Object.entries(mociones)) {
+        const y = x.h ? x : H.moc[k];
+        if (x.camara === m.camara && x.tipo === m.tipo && y?.h) sumar(k, y.dur, y.h, k === id);
+      }
+      grupo = `mociones ${CAMARA_DE[sufijo(id)]} de tipo «${m.tipo.toLowerCase()}»`;
+    } else {
+      // Hasta la publicación cuenta el trámite entero: el del primer expediente de la cadena.
+      const k0 = tramo === 'publicacion' ? (H.pl[id].cad || [id]).find((k) => H.pl[k]) : id, g = H.pl[k0].g;
+      for (const [k, x] of Object.entries(H.pl)) if (x.g === g && sufijo(k) === sufijo(k0)) sumar(k, x.dur[tramo], x.h, k === k0);
+      grupo = `proyectos ${CAMARA_DE[sufijo(k0)]}${ORIGEN[g]}`;
+    }
+    return { yo, xs, fuera, grupo };
+  }
+  function histograma({ yo, xs, fuera, grupo }, T, moc) {
+    const num = (n) => n.toLocaleString('es-PE'), dd = (n) => `${num(n)} ${n === 1 ? 'día' : 'días'}`;
+    const hechas = xs.filter((x) => !x.ab), abiertas = xs.filter((x) => x.ab);
+    const una = moc ? 'Esta moción' : 'Este proyecto', art = moc ? 'las' : 'los';
+    if (!yo) return `<p class="meta">${una} no se compara${moc ? ': la fuente fecha un paso antes de la presentación' : ' en este tramo: terminó sin llegar a él, se lo saltó o la fuente no da fechas válidas'}.</p>`;
+    // Justo con las abiertas: de las que tuvieron al menos esos días, cuántas ya habían llegado.
+    const conTiempo = xs.filter((x) => x !== yo && x.edad >= yo.d), antes = conTiempo.filter((x) => !x.ab && x.d <= yo.d).length;
+    const parte = (a, b) => (a && a / b < 0.01 ? 'menos del 1 %' : a < b && a / b > 0.99 ? 'más del 99 %' : `el ${pct(a, b)}`);
+    const total = conTiempo.length, resto = total - antes;
+    const frase = `${una} ${yo.ab ? `lleva <b>${dd(yo.d)}</b> y sigue en espera` : `tardó <b>${dd(yo.d)}</b>`}. ${total >= 10
+      ? (yo.ab || resto < total / 2 ? `Con esos días desde la presentación, <b>${parte(antes, total)}</b> de ${art} comparables ${T[2]} (${num(antes)} de ${num(total)}).`
+        : `${moc ? 'Fue más rápida' : 'Fue más rápido'} que <b>${parte(resto, total)}</b> de ${art} comparables: con esos días, solo ${num(antes)} de ${num(total)} ${T[5]}.`)
+      : `Hay muy ${moc ? 'pocas' : 'pocos'} comparables con tantos días para sacar un porcentaje (${num(conTiempo.length)}).`}`;
+    const max = Math.max(...xs.map((x) => x.d));
+    const ancho = [1, 2, 5, 10, 15, 30, 60, 90, 180, 365].find((w) => (max + 1) / w <= 20) || 730;
+    const n = Math.floor(max / ancho) + 1, mio = Math.floor(yo.d / ancho);
+    const contar = (ys) => { const v = Array(n).fill(0); ys.forEach((x) => { v[Math.floor(x.d / ancho)] += 1; }); return v; };
+    const rango = (k) => (ancho === 1 ? dd(k) : `${k * ancho} a ${(k + 1) * ancho - 1} días`);
+    const cada = Math.ceil(n / 7);
+    const panel = (ys, nombre, clase, esMio) => {
+      const v = contar(ys), tope = Math.max(...v, 1), alto = v.indexOf(tope);
+      return `<div class="histo__panel${esMio ? ' histo__panel--mio' : ''}"><p class="histo__nombre">${nombre} <span class="meta">(${num(ys.length)})</span></p>
+        <div class="histo__barras ${clase}" aria-hidden="true">${v.map((c, k) => `<span class="histo__col${esMio && k === mio ? ' histo__col--mia' : ''}${k > n * 0.7 ? ' histo__col--der' : ''}" data-tip="${rango(k)}: ${num(c)}${esMio && k === mio ? `, con ${una.toLowerCase()}` : ''}">
+          <i style="height:${c ? Math.max(3, (100 * c) / tope).toFixed(1) : 0}%">${c && k === alto && !(esMio && k === mio) ? `<b>${num(c)}</b>` : ''}</i>${esMio && k === mio ? `<b class="histo__yo">${una}</b>` : ''}</span>`).join('')}</div></div>`;
+    };
+    const vh = contar(hechas), va = contar(abiertas);
+    return `<p>${frase}</p>
+      <div class="histo" style="--n:${n}">
+        ${panel(hechas, T[3], 'histo__barras--hechas', !yo.ab)}
+        ${panel(abiertas, `${T[4]}, según los días que llevan`, 'histo__barras--abiertas', yo.ab)}
+        <div class="histo__eje" aria-hidden="true">${vh.map((_, k) => `<span>${k % cada === 0 ? k * ancho : ''}</span>`).join('')}</div>
+        <p class="histo__pie">Días desde la presentación</p>
+      </div>
+      <p class="meta">Se compara con ${art} ${num(xs.length)} ${grupo}${hechas.length ? `. Mediana de ${art} que ya llegaron: ${dd(mediana(hechas.map((x) => x.d)))}` : ''}.${fuera ? ` No se cuentan ${num(fuera)}: ${moc ? 'la fuente les pone un paso antes de la presentación' : 'terminaron sin llegar a este paso, se lo saltaron o no tienen fechas válidas'}.` : ''}</p>
+      <details class="histo__tabla"><summary>Ver las cifras</summary><div class="tabla"><table><thead><tr><th>Días</th><th class="n">${T[3]}</th><th class="n">${T[4]}</th></tr></thead><tbody>${vh.map((x, k) => `<tr><td>${rango(k)}${k === mio ? ` (${una.toLowerCase()})` : ''}</td><td class="n">${num(x)}</td><td class="n">${num(va[k])}</td></tr>`).join('')}</tbody></table></div></details>`;
+  }
+  const AYUDA_DURACION = `<p>Días que pasan desde la presentación en las iniciativas del mismo tipo, y dónde cae esta.</p>
+    <p><b>Con cuáles se compara</b>: una moción, con las de su cámara y su tipo. Un proyecto, con los de su cámara y su origen (el Ejecutivo, la otra cámara o los demás). «Hasta la publicación» cuenta el trámite entero, también en la otra cámara.</p>
+    <p><b>Las que siguen en espera</b> van aparte, con los días que llevan. Mirar solo las que ya llegaron engañaría, porque son las más rápidas. Por eso el porcentaje se calcula con todas las que tuvieron al menos esos días.</p>
+    <p>Un trámite rápido puede indicar prioridad, pero también urgencia legal o un asunto sencillo.</p>`;
+  function seccionDuracion(H, tipo, id) {
+    const moc = tipo === 'moc', yo = moc ? null : H.pl[id];
+    if (!moc && !yo?.dur) return '';
+    // Al abrir: el último tramo que completó; si ninguno, el primero que espera.
+    const dur = (k) => (k === 'publicacion' ? H.pl[(yo.cad || [id]).find((j) => H.pl[j])].dur[k] : yo.dur[k]);
+    const listos = moc ? [] : TRAMOS.filter(([k]) => dur(k)), hechos = listos.filter(([k]) => !dur(k)[1]);
+    const ini = moc ? TRAMO_MOC : hechos[hechos.length - 1] || listos[0];
+    if (!ini) return '';
+    const pintar = (T) => histograma(comparables(H, tipo, id, T[0]), T, moc);
+    if (!moc) despues.push(() => {
+      const sel = document.getElementById('dur-tramo'), caja = document.getElementById('dur-caja');
+      sel?.addEventListener('change', () => { caja.innerHTML = pintar(TRAMOS.find(([k]) => k === sel.value)); });
+    });
+    return `${titulo('h2', '¿Cuánto tarda?', AYUDA_DURACION)}
+      ${moc ? '' : `<div class="filtros"><label>Tramo <select id="dur-tramo">${listos.map(([k, t]) => `<option value="${k}"${k === ini[0] ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`}
+      <div id="dur-caja">${pintar(ini)}</div>`;
+  }
+
   async function iniciativa(c, tipo, id) {
     const [d, H] = await Promise.all([cargar(c), cargarHitos()]);
     const moc = tipo === 'moc';
@@ -909,6 +1002,7 @@
     if (moc) {
       if (!mociones[id]) await cargarSaludos();
       const m = mociones[id];
+      if (m && /saludo/i.test(m.tipo)) await cargarSaludos();
       if (m?.h) H.moc[id] = m;
       if (m && m.camara === c) x = { n: m.numero, titulo: legible(m.sumilla), estado: m.estado, url: m.url, vs: m.votaciones.map((v) => v[0]),
         meta: `${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}` };
@@ -929,6 +1023,7 @@
       ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}.</p>` : ''}
       ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
       ${acum.length ? `<p>Acumulado con: ${acum.map((k) => `<a href="${enlaceIni('pl', k)}">${numIni(k)}</a>`).join(', ')}.</p>` : ''}
+      ${t ? seccionDuracion(H, tipo, id) : ''}
       <h2>Datos</h2>
       <p>${x.meta}</p>
       <p>Estado: <b>${esc(x.estado)}</b>${t?.x.urg ? ' · Procedimiento de urgencia' : ''} · Fuente: <a href="${esc(x.url)}">expediente oficial</a></p>

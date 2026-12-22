@@ -729,8 +729,31 @@ ol.tramite { list-style: none; margin: 1rem 0 .75rem; padding: 0; display: grid;
 .hito--fin::after { background: var(--azul); }
 .hito--falta::before { background: repeating-linear-gradient(90deg, #b9bcc9 0 6px, transparent 6px 11px); }
 .hito--falta:last-child::before { display: none; }
-.hito--falta::after { background: #fff; border: 2px dashed #8b90a3; }
+.hito--falta::after { background: #b9bcc9; border-color: #b9bcc9; }
 .hito--falta .hito__t { color: var(--gris); font-weight: 500; }
+/* Cuánto tarda: dos paneles con el mismo eje de días (ya llegaron / siguen en espera); la iniciativa, en amarillo. */
+.histo { max-width: 760px; margin: 1rem 0 .5rem; }
+.histo__nombre { margin: 0; font-weight: 600; font-size: .9rem; }
+.histo__barras { display: grid; grid-template-columns: repeat(var(--n), 1fr); height: 96px; margin: 1.5rem 0 1rem; border-bottom: 1px solid #8b90a3; }
+.histo__col { position: relative; display: flex; align-items: flex-end; }
+.histo__col i { position: relative; display: block; flex: 1; margin: 0 1px; border-radius: 3px 3px 0 0; background: var(--azul); font-style: normal; }
+.histo__barras--abiertas i { background: #8b90a3; }
+.histo__barras .histo__col--mia i { background: var(--amarillo); box-shadow: inset 0 0 0 1.5px var(--azul); }
+.histo__col b { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: .78rem; font-weight: 500; color: var(--gris); white-space: nowrap; }
+/* El rótulo va encima de todas las barras, con una línea hasta la suya. */
+.histo__panel--mio .histo__barras { margin-top: 2.6rem; }
+.histo__col .histo__yo { font-weight: 700; color: var(--azul); bottom: calc(100% + 1.15rem); }
+.histo__col--mia::after { content: ""; position: absolute; left: 50%; top: -1.1rem; bottom: 0; border-left: 1.5px solid var(--azul); }
+.histo__col--mia i { z-index: 1; }
+.histo__col:first-child .histo__yo, .histo__col:nth-child(2) .histo__yo { left: 0; transform: none; }
+.histo__col--der .histo__yo { left: auto; right: 0; transform: none; }
+.histo__col:hover::before { content: ""; position: absolute; inset: 0; background: rgba(31, 42, 104, .07); }
+.histo__col:hover::after { top: auto; border: 0; content: attr(data-tip); position: absolute; z-index: 3; bottom: calc(100% + 1.2rem); left: 0; padding: .3rem .55rem; border-radius: 4px; background: var(--azul); color: #fff; font-size: .8rem; white-space: nowrap; pointer-events: none; }
+.histo__col--der:hover::after { left: auto; right: 0; }
+.histo__eje { display: grid; grid-template-columns: repeat(var(--n), 1fr); margin-top: -.75rem; font-size: .78rem; color: var(--gris); }
+.histo__eje span { white-space: nowrap; min-width: 0; }
+.histo__pie { margin: .1rem 0 0; font-size: .82rem; color: var(--gris); }
+.histo__tabla summary { cursor: pointer; color: var(--azul); font-weight: 500; }
 .tramite-caja { margin: .5rem 0 1rem; }
 .tramite-caja summary { cursor: pointer; color: var(--azul); font-weight: 500; }
 @media (max-width: 600px) {

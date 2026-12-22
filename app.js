@@ -853,43 +853,118 @@
     const ult = H[tipo][cad[cad.length - 1]];
     const hs = cad.flatMap((k) => H[tipo][k].h.map((h) => ({ ...h, id: k })))
       .sort((a, b) => a.f.localeCompare(b.f) || cad.indexOf(a.id) - cad.indexOf(b.id));
-    return { x, cad, hs, abierto: !!ult.ab, falta: ult.falta || [], hoy: fechaLima(H.actualizado) };
+    return { x, cad, hs, abierto: !!ult.ab, falta: ult.falta || [], et: ult.et, hoy: fechaLima(H.actualizado) };
   }
+  // Días desde la presentación. null si la fuente fecha un paso antes de ella: no se sabe cuál fecha está mal.
+  const diasTramite = ({ hs, abierto, hoy }) => (hs[0].c === 'presentado' ? diasEntre(hs[0].f, abierto ? hoy : hs[hs.length - 1].f) : null);
+  const ultimoRegistro = (hs) => hs.reduce((z, h) => { const f = h.u || h.f; return f > z ? f : z; }, '');
+  const SIN_DURACION = 'La fuente registra un paso con fecha anterior a la presentación, así que no se calcula cuánto duró.';
   function resumenTramite(t) {
-    const { hs, abierto, hoy } = t, a = hs[0].f, z = hs[hs.length - 1];
-    // En unas pocas la fuente fecha un paso antes de la presentación: no se sabe cuál fecha está mal.
-    if (hs[0].c !== 'presentado') return 'La fuente registra un paso con fecha anterior a la presentación, así que no se calcula cuánto duró.';
-    const total = diasEntre(a, abierto ? hoy : z.f);
+    const { hs, abierto } = t, z = hs[hs.length - 1], total = diasTramite(t);
+    if (total === null) return SIN_DURACION;
     if (!abierto) return `Trámite terminado (${esc(z.t.toLowerCase())}): ${total === 0 ? 'empezó y terminó el mismo día' : `<b>${enDias(total)}</b> desde la presentación`}.`;
-    return `Sigue abierto: lleva <b>${total === 0 ? 'menos de un día' : enDias(total)}</b> desde la presentación. El último hito es «${esc(z.t)}», del ${dia(z.f)}.`;
+    return `<b>${esc(t.et?.t || z.t)}</b>. Lleva <b>${total === 0 ? 'menos de un día' : enDias(total)}</b> desde la presentación; el último registro es del ${dia(ultimoRegistro(hs))}.`;
+  }
+  // Lo esencial, en cifras: dónde está, quién tiene que actuar, qué suele seguir y cuánto lleva.
+  function datosTramite(t) {
+    const { hs, abierto, hoy, et } = t, z = hs[hs.length - 1], total = diasTramite(t), ult = ultimoRegistro(hs);
+    const xs = abierto ? [['Etapa actual', et?.t || z.t], ['A quién le toca actuar', et?.o], ['Siguiente trámite habitual', et?.s]]
+      : [['Resultado', [z.t, z.k?.[0]].filter(Boolean).join(z.c === 'publicado' ? ': ' : ', ')], ['Fecha', dia(z.f)]];
+    if (total !== null) xs.push([abierto ? 'Desde la presentación' : 'Duración del trámite', total === 0 ? 'Menos de un día' : enDias(total)]);
+    if (abierto) xs.push(['Desde el último registro', diasEntre(ult, hoy) <= 0 ? 'Menos de un día' : enDias(diasEntre(ult, hoy))]);
+    return `<dl class="tramite-datos">${xs.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      ${abierto && et?.n?.length ? `<p class="tramite-nota">${et.n.map(esc).join(' ')}</p>` : ''}${total === null ? `<p class="meta">${SIN_DURACION}</p>` : ''}`;
+  }
+  // Fases: tramos seguidos en una misma cámara, y el cierre (autógrafa, promulgación y publicación). Si vuelve a una, es otra fase.
+  const CIERRE_FASE = new Set(['autografa', 'promulgado', 'publicado', 'observado']);
+  const NOMBRE_FASE = { S: 'Senado', CD: 'Cámara de Diputados', CR: 'Congreso en conjunto', fin: 'Autógrafa, promulgación y publicación', fin1: 'Autógrafa y publicación' };
+  function fases({ hs, x }) {
+    const ys = [];
+    hs.forEach((h, k) => {
+      const f = CIERRE_FASE.has(h.c) && x.via ? (x.via === 'camara' || x.via === 'reglamento' ? 'fin1' : 'fin') : h.id.split('-').pop();
+      if (!ys.length || ys[ys.length - 1].f !== f) ys.push({ f, ks: [] });
+      ys[ys.length - 1].ks.push(k);
+    });
+    return ys;
   }
   function barraTramite(t) {
-    const { hs, abierto, falta, hoy, cad } = t;
-    const items = hs.map((h, k) => {
-      const sig = hs[k + 1], n = sig ? diasEntre(h.f, sig.f) : abierto ? diasEntre(h.f, hoy) : null;
-      const camara = h.m === 's' ? 'senado' : 'diputados', deVoto = /^S/.test(h.v?.[0] || '') ? 'senado' : 'diputados';
+    const { hs, abierto, falta } = t;
+    const nodo = (k) => {
+      const h = hs[k], sig = hs[k + 1], deVoto = /^S/.test(h.v?.[0] || '') ? 'senado' : 'diputados';
       const etq = h.v && h.v.length === 1 ? `<a href="#/${deVoto}/v/${esc(h.v[0])}">${esc(h.t)}</a>` : esc(h.t);
-      const notas = [cad.length > 1 && (k === 0 || hs[k - 1].id !== h.id) ? `<b>${camara === 'senado' ? 'Senado' : 'Diputados'}</b>` : '',
-        h.d ? esc(h.d) : '', h.v && h.v.length > 1 ? `${h.v.length} votaciones ese día` : '',
-        h.n ? `${h.n} registros${h.u ? `, hasta el ${dia(h.u)}` : ''}` : '', h.a ? 'según el acta' : ''].filter(Boolean);
-      return `<li class="hito hito--${esc(h.c)}${!sig ? ' hito--ultimo' : ''}${!sig && !abierto ? ' hito--fin' : ''}">
-        <span class="hito__tramo">${n === null ? '' : sig ? enDias(n) : `hasta hoy: ${n === 0 ? '0 días' : enDias(n)}`}</span>
-        <span class="hito__t">${etq}</span><time datetime="${h.f}">${dia(h.f)}</time>${notas.map((x) => `<span class="hito__d">${x}</span>`).join('')}</li>`;
-    });
-    const pend = falta.map((x) => `<li class="hito hito--falta"><span class="hito__tramo"></span><span class="hito__t">${esc(x)}<span class="sr"> (aún no consta)</span></span></li>`);
-    return `<ol class="tramite" aria-label="Hitos del trámite">${items.join('')}${pend.join('')}</ol>`;
+      const notas = [h.d ? esc(h.d) : '', h.k ? esc(h.k.join(', ').replace(/^./, (l) => l.toUpperCase())) : '', h.q ? esc(h.q.join(' · ')) : '', h.v && h.v.length > 1 ? `${h.v.length} votaciones` : '',
+        h.s ? `Acordado en comisión el ${dia(h.s)}` : '', h.n && !h.q ? `${h.n} registros${h.u ? `, hasta el ${dia(h.u)}` : ''}` : '', h.a ? 'Consta en el acta, no en el expediente' : '',
+        h.p ? `<a href="${esc(h.p[1])}" aria-label="Documento de «${esc(h.t)}», ${dia(h.f)}">Documento</a>` : ''].filter(Boolean);
+      return `<li class="hito hito--${esc(h.c)}${!sig ? ' hito--ultimo' : ''}${!sig && !abierto ? ' hito--fin' : ''}"${!sig && abierto ? ' aria-current="step"' : ''}>
+        <span class="hito__tramo">${sig ? `<span class="sr">Hasta el siguiente hito: </span>${enDias(diasEntre(h.f, sig.f))}` : ''}</span>
+        <span class="hito__t">${etq}</span><time datetime="${h.f}">${h.s ? 'Registrado: ' : ''}${dia(h.f)}</time>${notas.map((x) => `<span class="hito__d">${x}</span>`).join('')}</li>`;
+    };
+    const pend = falta.map((x) => `<li class="hito hito--falta"><span class="hito__tramo"></span><span class="hito__t">${esc(x)}<span class="sr"> (paso habitual que aún no consta)</span></span></li>`).join('');
+    const lista = (ks, ultima) => `<ol class="tramite" aria-label="Hitos del trámite">${ks.map(nodo).join('')}${ultima ? pend : ''}</ol>`;
+    const nota = falta.length ? '<p class="meta">En gris, los pasos habituales que faltan. No es seguro que lleguen a ocurrir.</p>' : '';
+    const fs = fases(t);
+    if (fs.length < 2) return lista(hs.map((_, k) => k), true) + nota;
+    return fs.map(({ f, ks }, i) => {
+      const ultima = i === fs.length - 1, a = hs[ks[0]].f, z = hs[ks[ks.length - 1]];
+      return `<details class="fase"${ultima ? ' open' : ''}><summary><b>${NOMBRE_FASE[f]}</b> <span class="meta">${a === z.f ? dia(a) : `${dia(a)} – ${dia(z.f)} · ${enDias(diasEntre(a, z.f))}`} · ${ultima && abierto ? 'en curso' : esc(z.t[0].toLowerCase() + z.t.slice(1))}</span></summary>${lista(ks, ultima)}</details>`;
+    }).join('') + nota;
   }
-  const AYUDA_TRAMITE = `<p>Hitos con la fecha en que los registró la fuente: el <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> para los proyectos y el <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a> para las mociones. El registro puede ser algo posterior al hecho.</p>
-    <p>Entre un hito y otro se ven los días que pasaron. Varios registros seguidos del mismo hito se juntan en uno, con la fecha del primero.</p>
-    <p>Un proyecto que pasa a la otra cámara recibe otro número. Se muestran juntos los dos expedientes cuando el SPLEY dice cuál corresponde a cuál, o cuando se remitieron con el mismo oficio.</p>
-    <p><b>En gris</b>: pasos habituales que aún no constan. Son orientativos, porque hay proyectos exonerados de alguno.</p>`;
+  // Propuesta original y último texto. No se resume qué cambió: la fuente solo dice si el texto es sustitutorio.
+  function textoTramite(H, t, id) {
+    const tx = t.x.tx;
+    if (!tx) return '';
+    const conj = (H.pl[tx.id]?.conj || []).map(numIni), aprobado = t.hs.some((h) => h.c === 'aprobado');
+    const QUE = { dictamen: conj.length ? `El dictamen conjunto de los proyectos ${[...conj, numIni(tx.id)].sort((a, b) => a - b).join(', ').replace(/, (\d+)$/, ' y $1')}` : 'El dictamen de la comisión',
+      texto: 'El texto sustitutorio presentado en el Pleno', oficio: 'El texto aprobado por la Cámara de Diputados', autografa: 'La autógrafa', publicado: 'La norma publicada' };
+    const sinArt = (s) => s.replace(/^(El|La) (.)/, (_, a, b) => b.toUpperCase());
+    const aviso = tx.k === 1 ? `<b>El texto cambió.</b> ${id === tx.o.id ? 'El título de esta página es el de la propuesta original. ' : ''}${QUE[tx.c]} ${conj.length && tx.c === 'dictamen' ? 'propone un solo texto para todos' : tx.c === 'dictamen' ? 'propone un texto distinto' : 'recoge un texto sustitutorio'}: lo que pedía la propuesta original puede no estar ahí.`
+      : tx.k === 0 ? 'La comisión recomendó aprobar la propuesta sin cambios.'
+        : 'La fuente no dice si el texto cambió respecto de la propuesta original. Conviene comparar los dos documentos.';
+    const estado = tx.c === 'dictamen' || tx.c === 'texto' ? (aprobado ? '' : t.abierto ? ' El Pleno todavía no lo ha aprobado.' : ' El trámite terminó sin que el Pleno lo aprobara.') : '';
+    const col = (nombre, f, x, p) => `<div><h3>${nombre}</h3><p class="meta">${f}</p><p>${x ? esc(legible(x)) : 'La fuente no da su título.'}</p>${p ? `<p><a href="${esc(p[1])}">Abrir el documento (PDF)</a></p>` : ''}</div>`;
+    return `${titulo('h2', 'Qué texto se tramita', `<p>Un proyecto suele cambiar por el camino. El dictamen de una comisión puede reemplazar el texto original por otro, llamado <b>texto o fórmula sustitutoria</b>, y puede juntar varios proyectos en uno.</p>
+      <p>Aquí se ven el título original y el del último texto que da la fuente. El observatorio no resume qué cambió: hay que leer los documentos.</p>`)}
+      <p class="tramite-nota">${aviso}${estado}</p>
+      <div class="textos">${col('Propuesta original', `Proyecto ${numIni(tx.o.id)}${/-S$/.test(tx.o.id) ? ' del Senado' : ''}, ${dia(t.hs[0].f)}`, tx.o.x, tx.o.p)}${col('Último texto disponible', `${sinArt(QUE[tx.c])}, ${dia(tx.f)}`, tx.x, tx.p)}</div>`;
+  }
+  let historialDatos = null;
+  const cargarHistorial = () => (historialDatos = historialDatos || fetch('datos/historial.json', { cache: 'no-cache' })
+    .then((r) => { if (!r.ok) throw new Error(`historial.json: ${r.status}`); return r.json(); })
+    .catch((err) => { historialDatos = null; throw err; }));
+  // Todos los registros, sin resumir. Solo se cargan al desplegarlo.
+  function historialTramite(tipo, t) {
+    despues.push(() => {
+      const caja = document.getElementById('historial');
+      caja?.addEventListener('toggle', async () => {
+        const cuerpo = caja.querySelector('div');
+        if (!caja.open || cuerpo.dataset.listo) return;
+        try {
+          const R = await cargarHistorial(), rs = t.cad.flatMap((k) => (R[tipo][k] || []).map((x) => ({ ...x, id: k })));
+          t.hs.filter((h) => h.a).forEach((h) => rs.push(h));  // votaciones que solo constan en el acta
+          rs.sort((a, b) => a.f.localeCompare(b.f) || t.cad.indexOf(a.id) - t.cad.indexOf(b.id) || (a.h || '').localeCompare(b.h || ''));
+          cuerpo.innerHTML = `<div class="tabla"><table><thead><tr><th>Registro</th><th>Qué consta</th><th>Documentos</th></tr></thead><tbody>${rs.map((x) => `<tr><td>${dia(x.f)}${x.h ? `<br><span class="meta">${x.h}</span>` : ''}</td>
+            <td><b>${esc(x.t)}</b>${x.k ? ` <span class="meta">(${esc(x.k.join(', '))})</span>` : ''}${x.d ? `<br>${esc(x.d)}` : ''}${x.s ? `<br>Sesión de la comisión: ${dia(x.s)}` : ''}${x.x ? `<br>${esc(legible(x.x))}` : ''}<br><span class="meta">${x.a ? 'Según el acta del Pleno; no figura en el expediente' : x.e ? `En la fuente: «${esc(x.e)}»` : 'Fecha de presentación del portal'}${t.cad.length > 1 ? ` · proyecto ${numIni(x.id)} ${/-S$/.test(x.id) ? 'del Senado' : 'de Diputados'}` : ''}</span></td>
+            <td>${x.a ? x.v.map((v) => `<a href="#/${/^S/.test(v) ? 'senado' : 'diputados'}/v/${esc(v)}">Votación</a>`).join('<br>') : (x.p || []).map((p) => `<a href="${esc(p[1])}">${esc(p[0])}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          cuerpo.dataset.listo = '1';
+        } catch { cuerpo.innerHTML = '<p class="meta">No se pudo cargar el historial.</p>'; }
+      });
+    });
+    return `<details class="historial" id="historial"><summary>Historial completo, registro por registro</summary><div><p class="meta">Cargando…</p></div></details>`;
+  }
+  const AYUDA_TRAMITE = `<p>Los hitos salen de la fuente oficial: el <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> para los proyectos y el <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a> para las mociones.</p>
+    <p><b>Fechas</b>: son las del registro, que puede ser posterior al hecho. Los días se cuentan entre registros. Si el dictamen dice cuándo sesionó la comisión, esa fecha se muestra aparte y no cambia la cuenta.</p>
+    <p><b>La barra resume</b>: junta los trámites administrativos seguidos y lo ocurrido en un mismo debate. Los regresos a comisión y los dictámenes sucesivos se conservan. Todo, sin resumir, está en el historial.</p>
+    <p><b>Etapa actual, a quién le toca y siguiente trámite</b>: es nuestra lectura del último registro según los reglamentos de las cámaras, no un dato de la fuente.</p>
+    <p><b>Un dictamen no es una aprobación</b>: es lo que la comisión recomienda al Pleno. Puede recomendar también el archivo.</p>
+    <p><b>En gris</b>: pasos habituales que faltan. Puede haber exoneraciones, y muchas iniciativas nunca los alcanzan.</p>
+    <p>Un proyecto que pasa a la otra cámara recibe otro número. Se muestran juntos cuando el SPLEY dice cuál corresponde a cuál, o cuando se remitieron con el mismo oficio.</p>`;
   // Barra de las iniciativas de una votación: se rellena cuando llega hitos.json.
   function ponerBarras() {
     const cajas = [...document.querySelectorAll('[data-tramite]')];
     if (!cajas.length) return;
     cargarHitos().then((H) => cajas.forEach((caja) => {
       const [tipo, id] = caja.dataset.tramite.split(':'), t = tramite(H, tipo, id);
-      if (caja.isConnected && t) caja.innerHTML = `${barraTramite(t)}<p class="meta">${resumenTramite(t)}</p>`;
+      if (caja.isConnected && t) caja.innerHTML = `${barraTramite(t)}<p class="meta tramite-resumen">${resumenTramite(t)}</p>`;
     })).catch(() => cajas.forEach((caja) => { caja.innerHTML = '<p class="meta">No se pudo cargar el trámite.</p>'; }));
   }
   // Lo votado, arriba en la página de la votación. Una o dos iniciativas: barras a la vista; con más, plegadas juntas.
@@ -1013,20 +1088,25 @@
     if (!x) return noHay();
     const t = tramite(H, tipo, id), nombre = moc ? 'Moción' : 'Proyecto';
     const otros = t ? t.cad.filter((k) => k !== id) : [];
-    const acum = (t?.x.acum || []).filter((k) => H.pl[k]);
+    const conj = t?.x.conj || [], acum = (t?.x.acum || []).filter((k) => !conj.includes(k));
+    const enlaces = (ks) => ks.map((k) => `<a href="${enlaceIni(tipo, k)}">${numIni(k)}</a>`).join(', ').replace(/, (<a [^,]*)$/, ' y $1');
     const vs = [...new Set(x.vs)].map((v) => d.porId[v]).filter(Boolean);
     return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/iniciativas${moc ? '/mociones' : ''}`, moc ? 'Mociones' : 'Proyectos de ley'], [null, `${nombre} ${x.n}`]])}
       <p class="antetitulo">${nombre} ${esc(id)}${/-CR$/.test(id) ? ' · presentado al Congreso en conjunto' : ''}</p>
       <h1 class="asunto">${esc(x.titulo)}</h1>
+      ${t?.x.tx?.k === 1 ? `<p class="meta">${t.x.tx.o.id === id ? 'Este es el título de la propuesta original. ' : ''}El texto cambió durante el trámite: abajo se ve en «Qué texto se tramita».</p>` : ''}
       ${titulo('h2', 'Trámite', AYUDA_TRAMITE)}
-      ${t ? `${barraTramite(t)}<p>${resumenTramite(t)}</p>${t.x.leido ? `<p class="meta">Expediente leído el ${dia(t.x.leido)}.</p>` : ''}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
+      ${t ? `${datosTramite(t)}${barraTramite(t)}${historialTramite(tipo, t)}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
       ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}.</p>` : ''}
       ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
-      ${acum.length ? `<p>Acumulado con: ${acum.map((k) => `<a href="${enlaceIni('pl', k)}">${numIni(k)}</a>`).join(', ')}.</p>` : ''}
+      ${conj.length ? `<p>Dictamen conjunto con ${conj.length > 1 ? 'los proyectos' : 'el proyecto'} ${enlaces(conj)}.</p>` : ''}
+      ${acum.length ? `<p>${moc ? `Se trató junto con ${acum.length > 1 ? 'las mociones' : 'la moción'}` : `Acumulado con ${acum.length > 1 ? 'los proyectos' : 'el proyecto'}`} ${enlaces(acum)}.</p>` : ''}
+      ${t && !moc ? textoTramite(H, t, id) : ''}
       ${t ? seccionDuracion(H, tipo, id) : ''}
       <h2>Datos</h2>
       <p>${x.meta}</p>
-      <p>Estado: <b>${esc(x.estado)}</b>${t?.x.urg ? ' · Procedimiento de urgencia' : ''} · Fuente: <a href="${esc(x.url)}">expediente oficial</a></p>
+      <p>Estado: <b>${esc(x.estado)}</b>${t?.x.urg ? ' · Procedimiento de urgencia' : ''} · Fuente: <a href="${esc(x.url)}">expediente oficial</a>${t?.x.leido ? `, leído el ${dia(t.x.leido)}` : ''}</p>
+      ${H.vias?.[t?.x.via] ? `<p>Procedimiento: ${esc(H.vias[t.x.via])}.</p>` : ''}
       ${vs.length ? `<h2>Votaciones del Pleno</h2><ul class="lista">${vs.map((e) => `<li><a href="#/${c}/v/${e.id}">${fecha(e.fecha)}, ${e.hora}</a>: ${esc(corto(legible(e.asunto, e.presidente), 200))}</li>`).join('')}</ul>` : ''}`;
   }
 
@@ -1088,13 +1168,14 @@
         const t = norm(q.value.trim()), e = est.value;
         const hall = L.proyectos.filter((p) => (!e || p[3] === e) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a><br><span class="meta">${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a><br><span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
       q.addEventListener('input', pintar); est.addEventListener('change', pintar); pintar();
     });
     return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString('es-PE')})</span>`,
       `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. Al abrir un proyecto se ven los hitos de su trámite.</p>
+       <p><b>Título</b>: el de la propuesta original. «Con texto sustitutorio» avisa de que el dictamen o el Pleno lo cambiaron por otro: el contenido puede ser distinto.</p>
        <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
       <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
       <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">

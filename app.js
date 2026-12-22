@@ -767,7 +767,7 @@
         <nav class="paginas" id="sesion-paginas" aria-label="Páginas de la sesión"></nav>
       </div>
       <section id="sesion-transcripcion-panel" class="transcripcion" role="tabpanel" aria-labelledby="transcripcion-titulo"${abrirTranscripcion ? '' : ' hidden'}>
-        <div class="transcripcion-cab"><h2 id="transcripcion-titulo">Transcripción</h2><div id="transcripcion-oficial"></div></div>
+        <div class="transcripcion-cab"><h2 id="transcripcion-titulo" class="sr">Transcripción</h2><div id="transcripcion-oficial"></div></div>
         <div id="sesion-transcripcion"></div>
         <button type="button" class="volver-indice" id="transcripcion-volver-indice" hidden>↑ Volver al índice</button>
       </section>`;

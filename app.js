@@ -816,7 +816,7 @@
       const [fp, hp] = (v[4] || '').split(' ');
       const dif = v[3] === 0 ? 'en el mismo minuto que el acta' : `${Math.abs(v[3]) >= 120 ? `${Math.floor(Math.abs(v[3]) / 60)} h ${Math.abs(v[3]) % 60} min` : `${Math.abs(v[3])} min`} ${v[3] > 0 ? 'después' : 'antes'} de la hora del acta (${e.hora})`;
       const seg = v[2] ? ` Según el portal, «${esc(v[2])}» a las ${hp}${fp !== e.fecha ? ` del ${fecha(fp)}` : ''}: ${dif}.${v[5] ? ' <span class="etq aviso">problemático: más de 12 horas de diferencia</span>' : ''}` : '';
-      return `<li><b><a href="${esc(m.url)}">Moción ${m.numero}</a></b>: ${esc(corto(m.sumilla, 320))}<br>
+      return `<li><b><a href="${enlaceIni('moc', id)}">Moción ${m.numero}</a></b>: ${esc(corto(m.sumilla, 320))}<br>
         <span class="meta">${esc(m.tipo)} · presentada el ${fecha(m.fecha)}${m.firmantes.length ? `. Autores: ${firmantesMocion(c, m)}` : ''} · Estado en el portal: ${esc(m.estado)}</span><br>
         <span class="meta">${COMO_CORTO[v[1]] || ''}.${seg}</span></li>`;
     }).join('');
@@ -825,36 +825,165 @@
       <p>Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>`)}<ul class="lista">${items}</ul><p class="meta"><a href="#/${c}/iniciativas/mociones">Todas las mociones de la cámara</a></p>`;
   }
 
+  // ---------- Trámite de una iniciativa: hitos con fecha (hitos.json) ----------
+  let hitosDatos = null;
+  const cargarHitos = () => (hitosDatos = hitosDatos || fetch('datos/hitos.json', { cache: 'no-cache' })
+    .then((r) => { if (!r.ok) throw new Error(`hitos.json: ${r.status}`); return r.json(); })
+    .catch((err) => { hitosDatos = null; throw err; }));
+  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
+  const dia = (f) => `${+f.slice(8, 10)} ${MES[+f.slice(5, 7) - 1]} ${f.slice(0, 4)}`;
+  const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+  const enDias = (n) => (n === 0 ? 'mismo día' : n === 1 ? '1 día' : `${n.toLocaleString('es-PE')} días`);
+  const fechaLima = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  // Las propuestas al Congreso en conjunto (-CR) no son de una cámara: se abren desde cualquiera de las dos.
+  const enlaceIni = (tipo, id) => `#/${/-CD$/.test(id) ? 'diputados' : 'senado'}/iniciativas/${tipo}/${encodeURIComponent(id)}`;
+  const esSaludo = (m) => /saludo/i.test(m.tipo) && !m.votaciones.length;
+  // Las mociones de saludo son la mayoría y van aparte: se suman a `mociones` cuando hacen falta.
+  let saludosDatos = null;
+  const cargarSaludos = () => (saludosDatos = saludosDatos || fetch('datos/saludos.json', { cache: 'no-cache' })
+    .then((r) => { if (!r.ok) throw new Error(`saludos.json: ${r.status}`); return r.json(); })
+    .then((x) => { Object.assign(mociones, x); })
+    .catch((err) => { saludosDatos = null; throw err; }));
+  const numIni = (id) => +id.split('-')[0];
+  // Toda la cadena: un proyecto que pasa a la otra cámara tiene dos expedientes.
+  function tramite(H, tipo, id) {
+    const x = H[tipo][id];
+    if (!x) return null;
+    const cad = (x.cad || [id]).filter((k) => H[tipo][k]);
+    const ult = H[tipo][cad[cad.length - 1]];
+    const hs = cad.flatMap((k) => H[tipo][k].h.map((h) => ({ ...h, id: k })))
+      .sort((a, b) => a.f.localeCompare(b.f) || cad.indexOf(a.id) - cad.indexOf(b.id));
+    return { x, cad, hs, abierto: !!ult.ab, falta: ult.falta || [], hoy: fechaLima(H.actualizado) };
+  }
+  function resumenTramite(t) {
+    const { hs, abierto, hoy } = t, a = hs[0].f, z = hs[hs.length - 1];
+    // En unas pocas la fuente fecha un paso antes de la presentación: no se sabe cuál fecha está mal.
+    if (hs[0].c !== 'presentado') return 'La fuente registra un paso con fecha anterior a la presentación, así que no se calcula cuánto duró.';
+    const total = diasEntre(a, abierto ? hoy : z.f);
+    if (!abierto) return `Trámite terminado (${esc(z.t.toLowerCase())}): ${total === 0 ? 'empezó y terminó el mismo día' : `<b>${enDias(total)}</b> desde la presentación`}.`;
+    return `Sigue abierto: lleva <b>${total === 0 ? 'menos de un día' : enDias(total)}</b> desde la presentación. El último hito es «${esc(z.t)}», del ${dia(z.f)}.`;
+  }
+  function barraTramite(t) {
+    const { hs, abierto, falta, hoy, cad } = t;
+    const items = hs.map((h, k) => {
+      const sig = hs[k + 1], n = sig ? diasEntre(h.f, sig.f) : abierto ? diasEntre(h.f, hoy) : null;
+      const camara = h.m === 's' ? 'senado' : 'diputados', deVoto = /^S/.test(h.v?.[0] || '') ? 'senado' : 'diputados';
+      const etq = h.v && h.v.length === 1 ? `<a href="#/${deVoto}/v/${esc(h.v[0])}">${esc(h.t)}</a>` : esc(h.t);
+      const notas = [cad.length > 1 && (k === 0 || hs[k - 1].id !== h.id) ? `<b>${camara === 'senado' ? 'Senado' : 'Diputados'}</b>` : '',
+        h.d ? esc(h.d) : '', h.v && h.v.length > 1 ? `${h.v.length} votaciones ese día` : '',
+        h.n ? `${h.n} registros${h.u ? `, hasta el ${dia(h.u)}` : ''}` : '', h.a ? 'según el acta' : ''].filter(Boolean);
+      return `<li class="hito hito--${esc(h.c)}${!sig ? ' hito--ultimo' : ''}${!sig && !abierto ? ' hito--fin' : ''}">
+        <span class="hito__tramo">${n === null ? '' : sig ? enDias(n) : `hasta hoy: ${n === 0 ? '0 días' : enDias(n)}`}</span>
+        <span class="hito__t">${etq}</span><time datetime="${h.f}">${dia(h.f)}</time>${notas.map((x) => `<span class="hito__d">${x}</span>`).join('')}</li>`;
+    });
+    const pend = falta.map((x) => `<li class="hito hito--falta"><span class="hito__tramo"></span><span class="hito__t">${esc(x)}</span><span class="hito__d">aún no consta</span></li>`);
+    return `<ol class="tramite" aria-label="Hitos del trámite">${items.join('')}${pend.join('')}</ol>`;
+  }
+  const AYUDA_TRAMITE = `<p>Hitos con la fecha en que los registró la fuente: el <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> para los proyectos y el <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a> para las mociones. El registro puede ser algo posterior al hecho.</p>
+    <p>Entre un hito y otro se ven los días que pasaron. Varios registros seguidos del mismo hito se juntan en uno, con la fecha del primero.</p>
+    <p>Un proyecto que pasa a la otra cámara recibe otro número. Se muestran juntos los dos expedientes cuando el SPLEY dice cuál corresponde a cuál, o cuando se remitieron con el mismo oficio.</p>
+    <p><b>Con contorno punteado</b>: pasos habituales que aún no constan. Son orientativos, porque hay proyectos exonerados de alguno.</p>`;
+  // Barra de las iniciativas de una votación: se rellena cuando llega hitos.json.
+  function ponerBarras() {
+    const cajas = [...document.querySelectorAll('[data-tramite]')];
+    if (!cajas.length) return;
+    cargarHitos().then((H) => cajas.forEach((caja) => {
+      const [tipo, id] = caja.dataset.tramite.split(':'), t = tramite(H, tipo, id);
+      if (caja.isConnected && t) caja.innerHTML = `${barraTramite(t)}<p class="meta">${resumenTramite(t)}</p>`;
+    })).catch(() => cajas.forEach((caja) => { caja.innerHTML = '<p class="meta">No se pudo cargar el trámite.</p>'; }));
+  }
+  // Lo votado, arriba en la página de la votación. Una o dos iniciativas: barras a la vista; con más, plegadas juntas.
+  function tramiteVotacion(e) {
+    const xs = [...e.proyectos.filter((p) => proyectos[p]).map((p) => ['pl', p, 'Proyecto', proyectos[p].titulo]),
+      ...e.mociones.filter((m) => mociones[m]).map((m) => ['moc', m, 'Moción', mociones[m].sumilla])];
+    if (!xs.length) return '';
+    const cajas = xs.map(([tipo, id, nombre, t]) => `<div class="tramite-caja"><p><a href="${enlaceIni(tipo, id)}"><b>${nombre} ${numIni(id)}</b></a>: ${esc(corto(legible(t), 160))}</p>
+      <div data-tramite="${tipo}:${esc(id)}"></div></div>`).join('');
+    return `${titulo('h2', 'Trámite', AYUDA_TRAMITE)}${xs.length > 2 ? `<details class="tramite-caja"><summary>Ver el trámite de las ${xs.length} iniciativas de esta votación</summary>${cajas}</details>` : cajas}`;
+  }
+
+  async function iniciativa(c, tipo, id) {
+    const [d, H] = await Promise.all([cargar(c), cargarHitos()]);
+    const moc = tipo === 'moc';
+    let x;
+    if (moc) {
+      if (!mociones[id]) await cargarSaludos();
+      const m = mociones[id];
+      if (m?.h) H.moc[id] = m;
+      if (m && m.camara === c) x = { n: m.numero, titulo: legible(m.sumilla), estado: m.estado, url: m.url, vs: m.votaciones.map((v) => v[0]),
+        meta: `${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}` };
+    } else {
+      const L = await cargarProyectos(c), p = [...L.proyectos, ...(L.congreso || [])].find((q) => q[0] === id);
+      if (p) x = { n: p[1], titulo: legible(p[5]), estado: p[3], url: H.pl[id]?.url || SPLEY[c], vs: p[7], meta: `${esc(p[4])}${p[6] ? ' · ' + esc(p[6]) : ''}` };
+    }
+    if (!x) return noHay();
+    const t = tramite(H, tipo, id), nombre = moc ? 'Moción' : 'Proyecto';
+    const otros = t ? t.cad.filter((k) => k !== id) : [];
+    const acum = (t?.x.acum || []).filter((k) => H.pl[k]);
+    const vs = [...new Set(x.vs)].map((v) => d.porId[v]).filter(Boolean);
+    return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/iniciativas${moc ? '/mociones' : ''}`, moc ? 'Mociones' : 'Proyectos de ley'], [null, `${nombre} ${x.n}`]])}
+      <p class="antetitulo">${nombre} ${esc(id)}${/-CR$/.test(id) ? ' · presentado al Congreso en conjunto' : ''}</p>
+      <h1 class="asunto">${esc(x.titulo)}</h1>
+      ${titulo('h2', 'Trámite', AYUDA_TRAMITE)}
+      ${t ? `${barraTramite(t)}<p>${resumenTramite(t)}</p>${t.x.leido ? `<p class="meta">Expediente leído el ${dia(t.x.leido)}.</p>` : ''}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
+      ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}.</p>` : ''}
+      ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
+      ${acum.length ? `<p>Acumulado con: ${acum.map((k) => `<a href="${enlaceIni('pl', k)}">${numIni(k)}</a>`).join(', ')}.</p>` : ''}
+      <h2>Datos</h2>
+      <p>${x.meta}</p>
+      <p>Estado: <b>${esc(x.estado)}</b>${t?.x.urg ? ' · Procedimiento de urgencia' : ''} · Fuente: <a href="${esc(x.url)}">expediente oficial</a></p>
+      ${vs.length ? `<h2>Votaciones del Pleno</h2><ul class="lista">${vs.map((e) => `<li><a href="#/${c}/v/${e.id}">${fecha(e.fecha)}, ${e.hora}</a>: ${esc(corto(legible(e.asunto, e.presidente), 200))}</li>`).join('')}</ul>` : ''}`;
+  }
+
   async function contenidoMociones(c) {
     await cargar(c);
-    const ms = Object.entries(mociones).filter(([, m]) => m.camara === c).sort((a, b) => b[1].numero - a[1].numero);
-    const con = ms.filter(([, m]) => m.votaciones.length).length;
-    const filas = ms.map(([id, m]) => {
-      const vs = m.votaciones.map(([ev]) => cache[c].porId[ev]).filter(Boolean);
-      return `<tr><td class="n">${m.numero}</td><td>${fecha(m.fecha)}</td><td>${esc(corto(m.sumilla, 220))}<br><span class="meta">${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}</span></td><td>${esc(m.estado)}</td>
-        <td>${vs.length ? vs.map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') : '<span class="meta">—</span>'}</td></tr>`;
-    }).join('');
-    despues.push(() => {
-      const nav = document.getElementById('moc-paginas');
-      if (nav) paginador(nav, 10).aplicar([...document.querySelectorAll('#moc-tabla tbody tr')]);
-    });
-    const x = cache[c].iniciativas?.mociones, todas = x?.filas.length || 0;
+    const x = cache[c].iniciativas?.mociones, total = x?.filas.length || 0;
     const saludos = x ? x.filas.filter((f) => /saludo/i.test(x.tipos[f[0]])).length : 0;
-    return `${titulo('h2', `Mociones que pueden pasar por el Pleno <span class="meta">(${ms.length})</span>`,
-      `<p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso.</p>
-       <p>Esta lista deja fuera las de saludo${saludos ? ` (${saludos.toLocaleString('es-PE')} de ${todas.toLocaleString('es-PE')})` : ''}: las tramita la Junta de Portavoces y no pasan por el Pleno. Las estadísticas de arriba sí las cuentan, salvo que marques «Sin las de saludo».</p>
+    const num = (n) => n.toLocaleString('es-PE');
+    const fila = ([id, m]) => {
+      const vs = m.votaciones.map(([ev]) => cache[c].porId[ev]).filter(Boolean);
+      return `<tr><td class="n"><a href="${enlaceIni('moc', id)}">${m.numero}</a></td><td>${fecha(m.fecha)}</td><td><a href="${enlaceIni('moc', id)}">${esc(corto(legible(m.sumilla), 220))}</a><br><span class="meta">${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}</span></td><td>${esc(m.estado)}</td>
+        <td>${vs.length ? vs.map((e) => `<a href="#/${c}/v/${e.id}">${fecha(e.fecha).replace(/ de 20\d\d$/, '')}, ${e.hora}</a>`).join('<br>') : '<span class="meta">—</span>'}</td></tr>`;
+    };
+    despues.push(() => {
+      const q = document.getElementById('moc-q'), clase = document.getElementById('moc-clase'), caja = document.getElementById('moc-lista');
+      if (!caja) return;
+      const pag = paginador(document.getElementById('moc-paginas'), 10);
+      let turno = 0;
+      const pintar = async () => {
+        const k = clase.value, mio = ++turno;
+        if (k !== 'pleno') {
+          try { await cargarSaludos(); } catch { if (mio === turno) caja.innerHTML = '<p class="meta">No se pudieron cargar las mociones de saludo.</p>'; return; }
+        }
+        if (mio !== turno || !caja.isConnected) return;
+        const t = norm(q.value.trim());
+        const de = Object.entries(mociones).filter(([, m]) => m.camara === c && (k === 'todas' || esSaludo(m) === (k === 'saludo')));
+        const hall = de.filter(([id, m]) => !t || norm(`${id} ${m.sumilla} ${m.tipo} ${m.estado} ${m.firmantes.map((f) => f[0]).join(' ')}`).includes(t))
+          .sort((a, b) => b[1].numero - a[1].numero);
+        caja.innerHTML = `<p class="meta">${num(hall.length)} de ${num(de.length)} mociones</p>
+          <div class="tabla"><table id="moc-tabla"><thead><tr><th class="n">N.º</th><th>Presentada</th><th>Sumilla</th><th>Estado en el portal</th><th>Votaciones</th></tr></thead><tbody>${hall.map(fila).join('')}</tbody></table></div>`;
+        pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
+      };
+      q.addEventListener('input', pintar); clase.addEventListener('change', pintar); pintar();
+    });
+    return `${titulo('h2', `Lista <span class="meta">(${num(total)})</span>`,
+      `<p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso. Al abrir una se ven los hitos de su trámite.</p>
+       <p>Al entrar se muestran las que pueden pasar por el Pleno. Las de saludo las tramita la Junta de Portavoces; elígelas en el filtro para verlas.</p>
        <p><b>Votaciones</b>: una votación se enlaza con una moción cuando su asunto cita el número de la moción, o cuando el portal registró un resultado de la moción («admitida a debate», «aprobada»…) a la hora de una sola votación de esa sesión. Lo que no cumple eso no se enlaza. Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>`)}
-      <p class="meta">${con} con al menos una votación del Pleno enlazada · fuente: <a href="${PORTAL_MOCIONES}">portal de mociones</a></p>
-      <div class="tabla"><table id="moc-tabla"><thead><tr><th class="n">N.º</th><th>Presentada</th><th>Sumilla</th><th>Estado en el portal</th><th>Votaciones</th></tr></thead><tbody>${filas}</tbody></table></div>
+      <p class="meta">Fuente: <a href="${PORTAL_MOCIONES}">portal de mociones</a></p>
+      <div class="filtros"><input type="search" id="moc-q" placeholder="Buscar por número, sumilla, autor o tipo" aria-label="Buscar mociones">
+        <select id="moc-clase" aria-label="Clase de moción"><option value="pleno">Pueden pasar por el Pleno (${num(total - saludos)})</option><option value="saludo">De saludo (${num(saludos)})</option><option value="todas">Todas (${num(total)})</option></select></div>
+      <div id="moc-lista"></div>
       <nav class="paginas" id="moc-paginas" aria-label="Páginas de mociones"></nav>`;
   }
 
   // ---------- Proyectos de ley (SPLEY), todos los de la cámara ----------
   const SPLEY = { senado: 'https://wb2server.congreso.gob.pe/spley-portal/#/senado/expediente/consulta', diputados: 'https://wb2server.congreso.gob.pe/spley-portal/#/diputados/expediente/consulta' };
   const listas = {};
+  const cargarProyectos = async (c) => listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
   async function contenidoProyectos(c, q0 = '') {
     const d = await cargar(c);
-    const L = listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
+    const L = await cargarProyectos(c);
     const estados = [...new Set(L.proyectos.map((p) => p[3]))].sort((a, b) => a.localeCompare(b, 'es'));
     despues.push(() => {
       const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), caja = document.getElementById('proy-lista'), nav = document.getElementById('proy-paginas');
@@ -864,23 +993,26 @@
         const t = norm(q.value.trim()), e = est.value;
         const hall = L.proyectos.filter((p) => (!e || p[3] === e) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n">${p[1]}</td><td>${fecha(p[2])}</td><td>${esc(corto(legible(p[5]), 260))}<br><span class="meta">${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a><br><span class="meta">${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
       q.addEventListener('input', pintar); est.addEventListener('change', pintar); pintar();
     });
     return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString('es-PE')})</span>`,
-      `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. El expediente oficial de cada uno está en el SPLEY.</p>
+      `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. Al abrir un proyecto se ven los hitos de su trámite.</p>
        <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
       <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
       <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">
         <select id="proy-est" aria-label="Estado en SPLEY"><option value="">Todos los estados</option>${estados.map((e) => `<option>${esc(e)}</option>`).join('')}</select></div>
       <div id="proy-lista"></div>
-      <nav class="paginas" id="proy-paginas" aria-label="Páginas de proyectos"></nav>`;
+      <nav class="paginas" id="proy-paginas" aria-label="Páginas de proyectos"></nav>
+      ${L.congreso?.length ? `${titulo('h2', `Presentados al Congreso en conjunto <span class="meta">(${L.congreso.length})</span>`, '<p>Los que tramitan las dos cámaras juntas, como el presupuesto. Tienen numeración propia y no entran en las cuentas de ninguna cámara.</p>')}
+        <ul class="lista">${L.congreso.map((p) => `<li><a href="${enlaceIni('pl', p[0])}">Proyecto ${p[1]}: ${esc(corto(legible(p[5]), 200))}</a><br><span class="meta">${fecha(p[2])} · ${esc(p[4])} · ${esc(p[3])}</span></li>`).join('')}</ul>` : ''}`;
   }
 
   // Iniciativas: proyectos de ley y mociones en una sola vista, con una sola ficha de estadísticas desplegable.
   async function iniciativas(c, tab, extra) {
+    if (tab === 'pl' || tab === 'moc') return iniciativa(c, tab, extra);
     const d = await cargar(c);
     const busq = tab === 'p' ? extra : '';
     if (tab === 'p') tab = 'proyectos';
@@ -1026,7 +1158,8 @@
     modo = modo || 'voto';
     const mapaDeb = vot && debIdx && debIdx.votos ? debIdx.votos[e.id] : null;
     const proys = e.proyectos.map((p) => proyectos[p]
-      ? `<li><b>${esc(p)}</b>: ${esc(corto(proyectos[p].titulo, 260))}<br><span class="meta">Presentado el ${fecha(proyectos[p].fecha)} por ${esc(proyectos[p].proponente)} · Estado en SPLEY: ${esc(proyectos[p].estado)}</span></li>` : '').join('');
+      ? `<li><b><a href="${enlaceIni('pl', p)}">${esc(p)}</a></b>: ${esc(corto(proyectos[p].titulo, 260))}<br><span class="meta">Presentado el ${fecha(proyectos[p].fecha)} por ${esc(proyectos[p].proponente)} · Estado en SPLEY: ${esc(proyectos[p].estado)}</span></li>` : '').join('');
+    if (vot) despues.push(ponerBarras);
     if (mapaDeb) despues.push(async () => {
       const caja = document.getElementById('evento-debate');
       if (!caja) return;
@@ -1042,6 +1175,7 @@
       <h1${vot ? ' class="asunto"' : ''}>${vot ? esc(legible(e.asunto, e.presidente) || 'Votación') : 'Llamado de asistencia'}</h1>
       ${e.tipo === 'votacion' ? `<p class="resultado-global">${resultado(e)}</p>` : ''}
       <p class="meta">${fecha(e.fecha)}, ${e.hora}${e.presidente ? ` · Preside: ${esc(e.presidente)}` : ''} · Fuente: <a href="${esc(pdf(e))}">acta ${e.version}, página ${e.pagina}</a>${e.estado === 'revisar' ? ' · <span class="etq aviso">por revisar: no cuadra con los totales impresos</span>' : ''}${e.estado === 'conciliado' ? ` · <span class="etq">conciliado</span> los totales generales impresos no cuadran con las filas; prevalecen las filas porque están completas y ${e.criterio === 'filas_y_rectificacion_explicita' ? 'coinciden con la rectificación impresa' : 'coinciden con el desglose impreso por bancada'}` : ''}${e.const ? ` · <span class="etq">${e.const.length} constancia${e.const.length > 1 ? 's' : ''}</span>` : ''}${e.clase ? ` · ${CLASE[e.clase] || e.clase}: no cuenta en los indicadores de asistencia` : ''}</p>
+      ${vot ? tramiteVotacion(e) : ''}
       <div class="botones" role="group" aria-label="Colorear por"><button data-modo="voto" aria-pressed="${modo === 'voto'}">${vot ? 'Por voto' : 'Por asistencia'}</button><button data-modo="bancada" aria-pressed="${modo === 'bancada'}">Por bancada</button></div>
       ${hemiciclo(d, e, modo)}
       ${constancias(d, e)}
@@ -1582,8 +1716,8 @@
     const roles = [...new Set(ini.map((p) => p.rol))];
     despues.push(() => montarFiltroTabla('act', ['rol', 'etapa']));
     const fil = ini.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.numero - a.numero).map((p) => `<tr data-rol="${esc(p.rol)}" data-etapa="${p.etapa}" data-q="${esc(norm(p.titulo + ' ' + p.numero + ' ' + p.mecanismo))}">
-      <td><a href="${enlaceSpley(p)}">${p.numero}/2026</a><br><span class="meta">${fecha(p.fecha)}</span></td>
-      <td>${largo(p.titulo)}${p.acumulados.length ? `<br><span class="meta">Acumula: ${p.acumulados.map(([a, t]) => `<span title="${esc(t)}">${esc(a)}</span>`).join(', ')}</span>` : ''}</td>
+      <td><a href="${enlaceIni('pl', p.id)}">${p.numero}/2026</a><br><span class="meta">${fecha(p.fecha)} · <a href="${enlaceSpley(p)}">SPLEY</a></span></td>
+      <td>${largo(p.titulo)}${p.acumulados.length ? `<br><span class="meta">Acumula: ${p.acumulados.map(([a, t]) => `<a href="${enlaceIni('pl', a)}" title="${esc(t)}">${esc(a)}</a>`).join(', ')}</span>` : ''}</td>
       <td class="meta">No disponible</td>
       <td>${esc(p.mecanismo)}</td>
       <td>${ETAPA_TXT[p.etapa] || '—'}<br><span class="meta">${esc(p.estado)}</span></td>
@@ -2863,6 +2997,7 @@
       if (!listas[c]) listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json());
       Ls[c] = listas[c];
     }));
+    await cargarSaludos().catch(() => {});  // sin ellas, la búsqueda sigue con lo demás
     return (busqueda.datos = { ds: Object.keys(CAMARAS).map((c) => cache[c]), Ls });
   }
 
@@ -2884,17 +3019,16 @@
       });
     });
     Object.entries(busqueda.datos.Ls).forEach(([c, L]) => {
-      L.proyectos.forEach((p) => {
+      [...L.proyectos, ...(c === 'senado' ? L.congreso || [] : [])].forEach((p) => {
         if (norm(`${p[1]} ${p[5]} ${p[4]} ${p[6] || ''}`).includes(t)) {
-          proys.push(`<a class="bus__item" href="#/${c}/iniciativas/p/${p[1]}"><span class="bus__t">${esc(corto(legible(p[5]), 120))}</span><span class="bus__m">${CAMARAS[c]} · Proyecto ${p[1]}/2026 · ${esc(p[3])}</span></a>`);
+          proys.push(`<a class="bus__item" href="${enlaceIni('pl', p[0])}"><span class="bus__t">${esc(corto(legible(p[5]), 120))}</span><span class="bus__m">${/-CR$/.test(p[0]) ? 'Congreso en conjunto' : CAMARAS[c]} · Proyecto ${p[1]}/2026 · ${esc(p[3])}</span></a>`);
         }
       });
     });
-    Object.entries(mociones).forEach(([, m]) => {
+    Object.entries(mociones).forEach(([id, m]) => {
       if (!m || !CAMARAS[m.camara]) return;
       if (!norm(`${m.numero} ${m.sumilla} ${m.tipo} ${m.estado}`).includes(t)) return;
-      const v = (m.votaciones || [])[0];
-      mocs.push(`<a class="bus__item" href="${v ? `#/${m.camara}/v/${v[0]}` : `#/${m.camara}/iniciativas/mociones`}"><span class="bus__t">Moción ${m.numero}: ${esc(corto(m.sumilla, 110))}</span><span class="bus__m">${CAMARAS[m.camara]} · ${esc(m.estado)}</span></a>`);
+      mocs.push(`<a class="bus__item" href="${enlaceIni('moc', id)}"><span class="bus__t">Moción ${m.numero}: ${esc(corto(m.sumilla, 110))}</span><span class="bus__m">${CAMARAS[m.camara]} · ${esc(m.estado)}</span></a>`);
     });
     return [['Personas', pers], ['Votaciones', vots], ['Proyectos de ley', proys], ['Mociones', mocs]];
   }

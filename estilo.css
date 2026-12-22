@@ -713,3 +713,32 @@ th.n .orden { flex-direction: row-reverse; }
   .indice-tema { font-size: .9rem; }
   .intervencion__texto { font-size: .95rem; }
 }
+
+/* Trámite de una iniciativa: hitos con fecha; cada tramo dice los días hasta el siguiente. Las filas se parten si no caben. */
+.antetitulo { margin: 0 0 .2rem; color: var(--gris); font-size: .9rem; font-weight: 600; }
+ol.tramite { list-style: none; margin: 1rem 0 .75rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); row-gap: 1.4rem; }
+.tramite .hito { margin: 0; border: 0; position: relative; padding: 2.1rem .75rem 0 0; font-size: .88rem; line-height: 1.35; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hito::before { content: ""; position: absolute; top: 1.45rem; left: 0; right: 0; height: 3px; background: var(--azul); }
+.hito::after { content: ""; position: absolute; top: calc(1.45rem - 5px); left: 0; width: 13px; height: 13px; border-radius: 50%; background: var(--azul); border: 2px solid var(--azul); box-sizing: border-box; }
+.hito__tramo { position: absolute; top: 0; left: 18px; right: 4px; color: var(--gris); font-size: .78rem; white-space: nowrap; }
+.hito__t { font-weight: 600; overflow-wrap: break-word; }
+.hito time, .hito__d { color: var(--gris); font-size: .82rem; }
+.hito--ultimo::before { background: repeating-linear-gradient(90deg, var(--azul) 0 6px, transparent 6px 11px); }
+.hito--ultimo::after { background: var(--amarillo); }
+.hito--fin::before { display: none; }
+.hito--fin::after { background: var(--azul); }
+.hito--falta::before { background: repeating-linear-gradient(90deg, #b9bcc9 0 6px, transparent 6px 11px); }
+.hito--falta:last-child::before { display: none; }
+.hito--falta::after { background: #fff; border: 2px dashed #8b90a3; }
+.hito--falta .hito__t { color: var(--gris); font-weight: 500; }
+.tramite-caja { margin: .5rem 0 1rem; }
+.tramite-caja summary { cursor: pointer; color: var(--azul); font-weight: 500; }
+@media (max-width: 600px) {
+  ol.tramite { grid-template-columns: 1fr; row-gap: 0; }
+  .tramite .hito { padding: 0 0 1.1rem 1.6rem; }
+  .hito::before { top: 6px; bottom: -6px; left: 5px; right: auto; width: 3px; height: auto; }
+  .hito::after { top: 3px; left: 0; }
+  .hito--ultimo::before { background: repeating-linear-gradient(180deg, var(--azul) 0 6px, transparent 6px 11px); }
+  .hito--falta::before { background: repeating-linear-gradient(180deg, #b9bcc9 0 6px, transparent 6px 11px); }
+  .hito__tramo { position: static; order: 9; font-style: italic; }
+}

@@ -816,3 +816,14 @@ main details.fase summary { margin: 0; }
   .hito--falta::before { background: repeating-linear-gradient(180deg, #b9bcc9 0 6px, transparent 6px 11px); }
   .hito__tramo { position: static; order: 9; font-style: italic; }
 }
+
+/* Ficha: noticias y entrevistas (medios). */
+.medios-lista { padding-left: var(--sangria-1); margin: 8px 0 14px; }
+.medios-lista li { margin: 10px 0; line-height: 1.35; }
+.medios-lista li a { font-weight: 600; }
+.medios-tipo { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: .76rem; font-weight: 600; color: #fff; background: var(--gris); }
+.medios-tipo--entrevista { background: var(--azul); }
+.medios-tipo--video { background: #8a3ffc; }
+.medios-tipo--audio { background: #b36b00; }
+.medios-tipo--noticia { background: #3d7a4f; }
+.medios-mas summary { cursor: pointer; color: var(--azul); font-weight: 600; margin: 8px 0; }

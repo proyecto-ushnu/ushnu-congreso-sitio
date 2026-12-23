@@ -2173,7 +2173,9 @@
 
   const fichas = {};
   const cargarFicha = (c) => (fichas[c] = fichas[c] || fetch(`datos/${c}-ficha.json`, { cache: 'no-cache' }).then((r) => r.json()));
-  const PESTANAS = [['resumen', 'Resumen'], ['votaciones', 'Votaciones'], ['trayectoria', 'Trayectoria'], ['actividad', 'Actividad legislativa'], ['despacho', 'Despacho'], ['discursos', 'Discursos'], ['visitas', 'Visitas']];
+  let mediosDatos;
+  const cargarMedios = () => (mediosDatos = mediosDatos || fetch('datos/medios.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({ por: {} })));
+  const PESTANAS = [['resumen', 'Resumen'], ['votaciones', 'Votaciones'], ['trayectoria', 'Trayectoria'], ['actividad', 'Actividad legislativa'], ['despacho', 'Despacho'], ['discursos', 'Discursos'], ['medios', 'Medios'], ['visitas', 'Visitas']];
   const filtrosFicha = JSON.parse(sessionStorage.getItem('ushnu-filtros') || '{}');  // se conservan al navegar
   const guardarFiltros = () => sessionStorage.setItem('ushnu-filtros', JSON.stringify(filtrosFicha));
   const soles = (x) => 'S/ ' + x.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -2205,7 +2207,7 @@
     const nav = `<nav class="pestanas" aria-label="Secciones de la ficha">${PESTANAS.map(([k, t]) => `<a href="#/${c}/p/${id}/${k}"${k === tab ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
     let cuerpo;
     try {
-      cuerpo = await { resumen: resumenFicha, votaciones: votacionesFicha, trayectoria, actividad, despacho, discursos, visitas }[tab](d, i, m);
+      cuerpo = await { resumen: resumenFicha, votaciones: votacionesFicha, trayectoria, actividad, despacho, discursos, medios: mediosFicha, visitas }[tab](d, i, m);
     } catch (err) {
       cuerpo = `<p>No se pudieron cargar los datos de esta pestaña (${esc(err.message)}).</p>`;
     }
@@ -2445,6 +2447,25 @@
       campo.value = ''; minCampo.value = minimo; pintar(); campo.focus();
     });
     pintar();
+  }
+
+  const TIPO_MEDIO = { noticia: 'Noticia', entrevista: 'Entrevista', video: 'Video', audio: 'Audio' };
+  async function mediosFicha(d, i, m) {
+    const md = await cargarMedios();
+    const lista = (md.por && md.por[m.id]) || [];
+    const ayuda = `<p>Notas del <b>Centro de Noticias del Congreso</b> y de medios de prensa, radio y TV (<b>América Noticias</b>, <b>ATV Noticias</b>, <b>Canal N</b>, <b>El Comercio</b>, <b>Exitosa</b>, <b>La República</b>, <b>Latina Noticias</b>, <b>Panamericana</b>, <b>RPP Noticias</b>, <b>TV Perú Noticias</b> y otros), incluidas sus cuentas de X/Twitter, que mencionan a este parlamentario. Cada entrada enlaza a la fuente original; no se copia el texto íntegro. El <b>tipo</b> (noticia, entrevista, video o audio) es una clasificación automática por palabras del título y la fuente, indicativa y revisable.</p>
+      <p class="meta">Las menciones se emparejan por nombre completo contra el padrón: nombre de pila más primer apellido, o apellidos completos, y se descartan las variantes compartidas por dos parlamentarios. Una mención ambigua o un homónimo fuera del padrón puede quedar fuera; una ausencia no significa que no haya aparecido en otros medios.</p>`;
+    if (!lista.length) {
+      return `${titulo('h2', 'Medios', ayuda)}<p class="meta">No se han encontrado noticias ni entrevistas de este parlamentario en las fuentes consultadas${md.actualizado ? ` (actualizado el ${leido(md.actualizado)})` : ''}.</p>`;
+    }
+    const fila = (x) => `<li><span class="meta">${fecha(x.f)} · ${esc(x.m)} · <span class="medios-tipo medios-tipo--${esc(x.t)}">${TIPO_MEDIO[x.t] || esc(x.t)}</span></span><br>
+      <a href="${esc(x.u)}" target="_blank" rel="noopener noreferrer">${esc(x.ti)}</a>${x.r && x.r !== x.ti ? `<br><span class="meta">${esc(x.r)}</span>` : ''}</li>`;
+    const primeras = lista.slice(0, 6), resto = lista.slice(6);
+    const fuentes = [...new Set(lista.map((x) => x.m))].join(', ');
+    return `${titulo('h2', `Medios y entrevistas (${lista.length})`, ayuda)}
+      <p class="meta">Fuentes con menciones: ${esc(fuentes)} · ordenado de más reciente a más antiguo${md.actualizado ? ` · actualizado el ${leido(md.actualizado)}` : ''}.</p>
+      <ol class="medios-lista">${primeras.map(fila).join('')}</ol>
+      ${resto.length ? `<details class="medios-mas"><summary>Ver las ${resto.length} menciones restantes</summary><ol class="medios-lista">${resto.map(fila).join('')}</ol></details>` : ''}`;
   }
 
   const REL_TXT = { reunion: 'Con el parlamentario', despacho: 'Con su despacho' };

@@ -274,9 +274,12 @@ tr.alerta td { background: #fff4d6; }
 .ficha-dl dd { margin: 0; font-weight: 600; }
 @media (max-width: 600px) { .ficha-cab { flex-direction: column; gap: 10px; } .ficha-cab > .avatar { width: 72px; height: 72px; } }
 .pestanas { display: flex; gap: 4px 22px; flex-wrap: wrap; border-bottom: 1px solid var(--linea); margin: 14px 0 10px; }
-.pestanas a { padding: 8px 0; text-decoration: none; color: var(--tinta); border-bottom: 3px solid transparent; margin-bottom: -1px; }
-.pestanas a[aria-current="page"] { border-color: var(--amarillo); color: var(--azul); font-weight: 700; }
-.pestanas a:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.pestanas a, .pestanas button { padding: 8px 0; text-decoration: none; color: var(--tinta); border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; border-top: 0; border-left: 0; border-right: 0; font: inherit; cursor: pointer; }
+.pestanas a[aria-current="page"], .pestanas button[aria-selected="true"] { border-color: var(--amarillo); color: var(--azul); font-weight: 700; }
+.pestanas a:focus-visible, .pestanas button:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.modulos-comision { margin-top: 16px; }
+.modulo-com { padding-top: 4px; }
+.modulo-com > h2:first-child, .modulo-com > .leyes-flujo:first-child { margin-top: 0; }
 .indicadores { list-style: none; padding: 0; margin: 8px 0 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 18px 28px; }
 .indicadores li { border-top: 3px solid var(--azul); padding-top: 8px; }
 .indicadores b { display: block; font-size: 1.9rem; color: var(--azul); line-height: 1.1; }
@@ -460,10 +463,12 @@ th.n .orden { flex-direction: row-reverse; }
 .leyes-grid { display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); border-top: 1px solid var(--linea); border-bottom: 1px solid var(--linea); }
 .leyes-col { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 10px 16px; border-right: 1px solid var(--linea); }
 .leyes-col:last-child { border-right: 0; }
-.leyes-puntos { display: flex; flex-wrap: wrap-reverse; justify-content: center; align-content: flex-start; gap: 4px; width: 100%; max-width: 112px; min-height: 96px; margin-bottom: 14px; }
+.leyes-puntos { display: flex; flex-wrap: wrap-reverse; justify-content: center; align-content: flex-start; gap: 4px; width: 100%; max-width: 140px; min-height: var(--alto-puntos, 96px); margin-bottom: 14px; }
 .leyes-punto { width: 8px; height: 8px; border-radius: 50%; background: #2b59c3; flex-shrink: 0; }
 .leyes-num { font-size: 1.65rem; font-weight: 700; line-height: 1.1; color: #0f172a; margin-bottom: 4px; }
 .leyes-etq { font-size: .84rem; font-weight: 600; color: #334155; }
+.leyes-flujo__nota { margin: 12px 0 0; color: #475569; font-size: .88rem; }
+.leyes-flujo__nota b { color: #0f172a; }
 .leyes-flujo__pie { margin: 14px 0 0; font-size: .9rem; }
 .leyes-flujo__pie a { font-weight: 600; border-bottom: 2px solid var(--amarillo); padding-bottom: 2px; }
 @media (max-width: 820px) {
@@ -618,7 +623,7 @@ th.n .orden { flex-direction: row-reverse; }
   .vistas-sesion { max-width: 100%; }
   .pestanas { flex-wrap: nowrap; overflow-x: auto; gap: 0 18px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .pestanas::-webkit-scrollbar { display: none; }
-  .pestanas a { white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; padding: 10px 0; }
+  .pestanas a, .pestanas button { white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; padding: 10px 0; }
   .bancadas-sel a { min-height: 40px; }
   .paginas { gap: 8px; }
   .paginas > .meta { flex: 1 1 100%; }
@@ -704,7 +709,7 @@ th.n .orden { flex-direction: row-reverse; }
   .portada__acciones .portada__btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }
   .leyes-col { padding: 14px 8px 13px; }
   .leyes-num { font-size: 1.45rem; }
-  .leyes-puntos { min-height: 84px; margin-bottom: 10px; }
+  .leyes-puntos { min-height: var(--alto-puntos, 84px); margin-bottom: 10px; }
   .tarjeta { padding: 16px; }
   .vistas-sesion { display: flex; width: 100%; }
   .vistas-sesion button { flex: 1 1 50%; }
@@ -713,6 +718,35 @@ th.n .orden { flex-direction: row-reverse; }
   .indice-tema { font-size: .9rem; }
   .intervencion__texto { font-size: .95rem; }
 }
+
+/* Módulo de tiempos de Análisis: Kaplan-Meier por bancada o por comisión. */
+.modulo-tiempos { margin-top: 24px; }
+.modulo-tiempos h2 { margin-top: 0; }
+.km { margin: 12px 0; }
+.km__controles { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.km__controles .botones { margin: 4px 0; }
+.km__ampliar { font-size: .9rem; }
+.km__grafico { position: relative; max-width: 920px; }
+.km__svg svg { display: block; width: 100%; height: auto; max-width: 920px; touch-action: pan-y; }
+.km__svg svg:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.km__curva { transition: opacity .12s; }
+.km__curva.km__oculta { display: none; }
+.km__curva.km__atenuada { opacity: .15; }
+.km__tip { position: absolute; z-index: 2; pointer-events: none; background: #fff; border: 1px solid var(--linea); border-radius: var(--radio-sm); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); padding: 9px 11px; font-size: .84rem; line-height: 1.4; width: 260px; max-width: calc(100vw - 16px); }
+.km__tip-tit { display: block; margin-bottom: 4px; }
+.km__tip-dato { margin: 0; }
+.km__tip .meta { display: block; margin: 4px 0 0; }
+.km__tip-aviso { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid var(--linea); color: #7a5b00; font-size: .78rem; }
+.km__leyenda { list-style: none; padding: 0; margin: 10px 0 6px; display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: .9rem; }
+.km__leyenda li { margin: 0; }
+.km__ley { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px; border-radius: var(--radio-sm); text-align: left; }
+.km__ley:hover { background: #f1f3f7; }
+.km__ley:focus-visible { outline: 2px solid var(--azul); outline-offset: 1px; }
+.km__ley.km__apagada { opacity: .42; text-decoration: line-through; }
+.km__ley .punto { margin-right: 2px; }
+.km__sin-series, .km__resumen { margin: 6px 0; }
+.km__datos summary { cursor: pointer; color: var(--azul); font-weight: 500; }
+.km__nota { max-width: 78ch; }
 
 /* Trámite de una iniciativa: hitos con fecha; cada tramo dice los días hasta el siguiente. Las filas se parten si no caben. */
 .antetitulo { margin: 0 0 .2rem; color: var(--gris); font-size: .9rem; font-weight: 600; }

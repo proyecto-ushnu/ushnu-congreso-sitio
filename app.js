@@ -320,28 +320,37 @@
       </section>`;
     }).join('');
     const diagramaLeyes = () => {
-      const conteo = new Map();
+      const FLUJO = [
+        ['presentado', 'En comisión o presentado'],
+        ['dictaminado-diputados', 'Dictaminado en Diputados'],
+        ['agenda-diputados', 'En agenda del Pleno de Diputados'],
+        ['enviado', 'Enviado al Senado'],
+        ['dictaminado-senado', 'Dictaminado en Senado'],
+        ['agenda-senado', 'En agenda del Pleno del Senado'],
+        ['publicado', 'Publicado como ley'],
+      ];
+      const CIERRE = [['archivado', 'Archivado'], ['retirado', 'Retirado'], ['otro', 'Otros']];
+      const conteo = new Map([...FLUJO, ...CIERRE].map(([k]) => [k, 0]));
+      const POR_INDICE = ['presentado', 'dictaminado', 'agenda', 'enviado', 'publicado', 'archivado', 'retirado', 'otro'];
       let total = 0;
       for (const d of ds) {
         const x = d.iniciativas?.proyectos;
         if (!x?.filas?.length) continue;
-        for (const et of x.etapas) if (!conteo.has(et)) conteo.set(et, 0);
-        for (const f of x.filas) {
-          const et = x.etapas[x.etapa_estado[f[1]]] || 'Otros';
-          conteo.set(et, (conteo.get(et) || 0) + 1);
+        const repetidos = new Set(x.repetidos || []);
+        for (const [i, f] of x.filas.entries()) {
+          if (repetidos.has(i)) continue;  // el mismo proyecto ya contado en la cámara que lo recibió
+          const clave = POR_INDICE[x.etapa_estado[f[1]]] || 'otro';
+          const k = clave === 'dictaminado' || clave === 'agenda' ? `${clave}-${d.c}` : clave;
+          if (conteo.has(k)) conteo.set(k, conteo.get(k) + 1);
           total++;
         }
       }
       if (!total) return '';
-      let otros = 0;
-      const colsDatos = [];
-      for (const [et, n] of conteo.entries()) {
-        if (/^otros?$/i.test(et.trim())) { otros += n; }
-        else { colsDatos.push([et, n]); }
-      }
-      const max = Math.max(...colsDatos.map(([, n]) => n), 1);
-      const escala = max > 120 ? Math.ceil(max / 48) : 1;
-      const cols = colsDatos.map(([et, n]) => {
+      const max = Math.max(...conteo.values(), 1);
+      const escala = 6;
+      const filas = Math.max(1, Math.ceil(Math.ceil(max / escala) / 12));
+      const alto = Math.max(96, filas * 12 - 4);
+      const col = (et, n) => {
         const pts = n ? Math.max(1, Math.round(n / escala)) : 0;
         const dots = Array.from({ length: pts }, () => '<span class="leyes-punto"></span>').join('');
         return `<div class="leyes-col">
@@ -349,17 +358,18 @@
           <div class="leyes-num">${n.toLocaleString('es-PE')}</div>
           <div class="leyes-etq">${esc(et)}</div>
         </div>`;
-      }).join('');
-      const notaOtros = otros ? `<p class="meta">* ${otros.toLocaleString('es-PE')} ${otros === 1 ? 'proyecto está marcado' : 'proyectos están marcados'} como "OTROS".</p>` : '';
+      };
+      const cols = FLUJO.map(([k, et]) => col(et, conteo.get(k))).join('');
+      const cierre = CIERRE.map(([k, et]) => `<span>${esc(et)}: <b>${conteo.get(k).toLocaleString('es-PE')}</b></span>`).join(' · ');
       return `<section class="leyes-flujo" aria-labelledby="t-flujo">
         <div class="leyes-flujo__cab">
           <span>PROYECTOS DE LEY EN CURSO</span>
-          <span>${total.toLocaleString('es-PE')} proyectos registrados</span>
+          <span>${total.toLocaleString('es-PE')} proyectos distintos</span>
         </div>
         <h2 id="t-flujo">En qué etapa está cada proyecto</h2>
-        <p class="leyes-flujo__sub">Distribución de los proyectos de ley presentados en el Senado y la Cámara de Diputados según su estado actual en el SPLEY.${escala > 1 ? ` Cada punto representa ~${escala} proyectos.` : ''}</p>
-        <div class="leyes-grid" style="--cols:${colsDatos.length}">${cols}</div>
-        ${notaOtros}
+        <p class="leyes-flujo__sub">Distribución de los proyectos de ley del Senado y la Cámara de Diputados según su etapa actual en el SPLEY. Un proyecto remitido a la otra cámara cuenta una vez, en la etapa que tiene en la cámara que lo recibió.${escala > 1 ? ` Cada punto representa ~${escala} proyectos.` : ''}</p>
+        <div class="leyes-grid" style="--cols:${FLUJO.length};--alto-puntos:${alto}px">${cols}</div>
+        <p class="leyes-flujo__nota">Cerrados o sin etapa: ${cierre}.</p>
         <p class="leyes-flujo__pie"><a href="#/diputados/iniciativas">Ver todos los proyectos y mociones →</a></p>
       </section>`;
     };
@@ -406,10 +416,294 @@
       </div>`;
   }
 
+  // ---------- Kaplan-Meier: tiempo en comisión hasta dictamen, archivo o retiro (módulo de Análisis) ----------
+  // Cohorte: proyectos que fueron dirigidos a una comisión. Evento: salida de comisión (primer dictamen,
+  // dictamen de inhibición, archivo o retiro). Quien sigue en comisión al corte cuenta con los días que lleva.
+  const KM_COLORES = ['#1f2a68', '#c2185b', '#00838f', '#bf360c', '#2e7d32', '#6a1b9a', '#ad8b00', '#455a64',
+    '#5d4037', '#0277bd', '#d84315', '#558b2f', '#4527a0', '#00897b', '#8e24aa', '#c62828'];
+  const KM_MIN = 5, KM_MAX = 12, KM_RIESGO_MIN = 5;
+  const KM_FUERA = /^(camara de diputados( - actualizacion)?|instituciones publicas autonomas)$/;
+  const KM_SALIDA = new Set(['dictamen', 'dictamen_no', 'inhibicion', 'archivado', 'retirado']);
+  const kmDias = (a, b) => Math.max(0, Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000));
+  function kmPasos(obs) {
+    const times = [...new Set(obs.map((o) => o.t))].sort((a, b) => a - b);
+    const pasos = [[0, 1]], ticks = [];
+    let riesgo = obs.length, s = 1, mediana = null, hasta = 0;
+    for (const t of times) {
+      if (riesgo < KM_RIESGO_MIN) break;  // con muy pocos proyectos la cola no es fiable
+      hasta = t;
+      const enT = obs.filter((o) => o.t === t);
+      const d = enT.filter((o) => o.evento).length, c = enT.length - d;
+      if (d) {
+        s *= 1 - d / riesgo;
+        pasos.push([t, s]);
+        if (mediana === null && s <= 0.5) mediana = t;
+      }
+      if (c) ticks.push([t, s]);
+      riesgo -= enT.length;
+    }
+    return { pasos, ticks, mediana, final: s, hasta };
+  }
+  const kmValor = (r, t) => r.pasos.reduce((s, [tt, ss]) => (tt <= t ? ss : s), 1);
+  const kmPct = (s) => `${Math.round(s * 100)} %`;
+  // Comisión de un proyecto: la del primer dictamen o, si aún no lo tiene, la última asignada.
+  // Si el registro nombra varias comisiones en un mismo paso, se usa la primera.
+  function kmComision(x) {
+    const h = x?.h || [];
+    const dic = h.find((r) => (r.c === 'dictamen' || r.c === 'dictamen_no') && r.d);
+    const asig = h.filter((r) => r.c === 'comision' && r.d).slice(-1)[0];
+    return ((dic || asig)?.d || '').split(';')[0].trim() || 'Sin comisión asignada';
+  }
+  const kmNombreComision = (d) => (/^Comisi[oó]n\b/i.test(d) ? d : /^Bicameral\b/i.test(d) ? `Comisión ${d}`
+    : d === 'Sin comisión asignada' ? d : `Comisión de ${d}`);
+  // Gráfico interactivo: cambiar de agrupación, mostrar u ocultar series y consultar valores al pasar el cursor.
+  function montarKm(caja, modos) {
+    const estado = { modo: 'bancada', ampliar: false, ocultos: { bancada: new Set(), comision: new Set() }, resalta: null, geom: null, vis: [], mostrados: [] };
+    caja.innerHTML = `<div class="km__controles">
+      <div class="botones" role="group" aria-label="Agrupar los proyectos por"><button type="button" data-km-modo="bancada" aria-pressed="true">Por bancada</button><button type="button" data-km-modo="comision" aria-pressed="false">Por comisión</button></div>
+      <button type="button" class="boton-texto km__ampliar" hidden></button></div>
+      <div class="km__grafico"><div class="km__svg"></div><div class="km__tip" role="status" hidden></div></div>
+      <p class="meta km__sin-series" hidden>Todas las series están ocultas; pulsa una en la leyenda para mostrarla.</p>
+      <p class="meta km__resumen" hidden></p>
+      <ul class="km__leyenda" aria-label="Series del gráfico: pulsa para ocultar o mostrar"></ul>
+      <div class="km__datos"></div>`;
+    const elSvg = caja.querySelector('.km__svg'), elTip = caja.querySelector('.km__tip');
+    const elLey = caja.querySelector('.km__leyenda'), elRes = caja.querySelector('.km__resumen');
+    const elDat = caja.querySelector('.km__datos'), elVacio = caja.querySelector('.km__sin-series');
+    const btnAmpliar = caja.querySelector('.km__ampliar');
+    const ocultarTip = () => {
+      elTip.hidden = true;
+      const svg = elSvg.querySelector('svg');
+      if (!svg) return;
+      svg.querySelector('.km__guia')?.style.setProperty('display', 'none');
+      svg.querySelector('.km__punto')?.style.setProperty('display', 'none');
+    };
+    function resaltar(id) {
+      estado.resalta = id;
+      const set = estado.ocultos[estado.modo];
+      caja.querySelectorAll('.km__curva').forEach((el) => {
+        const visible = !set.has(el.dataset.kmId);
+        el.classList.toggle('km__oculta', !visible);
+        el.classList.toggle('km__atenuada', !!id && el.dataset.kmId !== id);
+        if (id && el.dataset.kmId === id) el.classList.remove('km__atenuada');
+      });
+    }
+    function aplicarVisibilidad(mostrados) {
+      const set = estado.ocultos[estado.modo];
+      estado.vis = mostrados.filter((g) => !set.has(g.id));
+      caja.querySelectorAll('.km__ley').forEach((b) => {
+        const on = !set.has(b.dataset.kmId);
+        b.setAttribute('aria-pressed', String(on));
+        b.classList.toggle('km__apagada', !on);
+      });
+      elVacio.hidden = estado.vis.length > 0;
+      if (!estado.vis.length) ocultarTip();
+      resaltar(null);
+    }
+    function dibujar() {
+      ocultarTip();
+      const modo = estado.modo, todos = modos[modo];
+      const elegibles = todos.filter((g) => g.obs.length >= KM_MIN);
+      const mostrados = estado.ampliar ? elegibles : elegibles.slice(0, KM_MAX);
+      const resto = elegibles.slice(KM_MAX);
+      const chicos = todos.length - elegibles.length;
+      estado.mostrados = mostrados;
+      btnAmpliar.hidden = !resto.length;
+      if (resto.length) btnAmpliar.textContent = estado.ampliar ? `Ver solo los ${KM_MAX} grupos más numerosos`
+        : `Ver los ${resto.length} grupos restantes (${resto.reduce((a, g) => a + g.obs.length, 0)} proyectos)`;
+      const xMax = Math.max(1, ...mostrados.flatMap((g) => g.obs.map((o) => o.t)));
+      const paso = [7, 14, 30, 60, 90, 180, 365, 730].find((w) => xMax / w <= 8) || 1000;
+      const ticksX = [];
+      for (let t = 0; t <= xMax; t += paso) ticksX.push(t);
+      const W = 860, HH = 360, L0 = 58, R0 = 18, T0 = 16, B0 = 46;
+      const X = (t) => L0 + (t / xMax) * (W - L0 - R0);
+      const Y = (s) => T0 + (1 - s) * (HH - T0 - B0);
+      const geo = { W, HH, L0, R0, T0, B0, xMax, X, Y };
+      estado.geom = geo;
+      const visSet = estado.ocultos[modo];
+      const por = modo === 'bancada' ? 'bancada o proponente' : 'comisión';
+      let svg = `<svg viewBox="0 0 ${W} ${HH}" tabindex="0" role="img" aria-label="Curvas de Kaplan-Meier del tiempo en comisión hasta dictamen, archivo o retiro, agrupadas por ${por}">`;
+      [0, 0.25, 0.5, 0.75, 1].forEach((s) => {
+        svg += `<line x1="${L0}" x2="${W - R0}" y1="${Y(s).toFixed(1)}" y2="${Y(s).toFixed(1)}" stroke="#e3e3e6" stroke-width="1"/>`
+          + `<text x="${L0 - 8}" y="${(Y(s) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#6b6b6b">${Math.round(s * 100)} %</text>`;
+      });
+      ticksX.forEach((t) => {
+        svg += `<line x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="${T0}" y2="${HH - B0}" stroke="#f0f0f3" stroke-width="1"/>`
+          + `<text x="${X(t).toFixed(1)}" y="${HH - B0 + 18}" text-anchor="middle" font-size="11" fill="#6b6b6b">${t}</text>`;
+      });
+      svg += `<line x1="${L0}" x2="${W - R0}" y1="${HH - B0}" y2="${HH - B0}" stroke="#6b6b6b" stroke-width="1"/>`
+        + `<line x1="${L0}" x2="${L0}" y1="${T0}" y2="${HH - B0}" stroke="#6b6b6b" stroke-width="1"/>`
+        + `<text x="${(L0 + W - R0) / 2}" y="${HH - 8}" text-anchor="middle" font-size="12" fill="#6b6b6b">Días desde que pasó a comisión</text>`
+        + `<text transform="translate(16 ${(T0 + HH - B0) / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="#6b6b6b">Proporción que sigue en comisión</text>`;
+      mostrados.forEach((g) => {
+        const r = g.r;
+        let path = `M${X(0).toFixed(1)} ${Y(1).toFixed(1)}`;
+        for (const [t, s] of r.pasos.slice(1)) path += ` H${X(t).toFixed(1)} V${Y(s).toFixed(1)}`;
+        path += ` H${X(r.hasta || Math.max(...g.obs.map((o) => o.t))).toFixed(1)}`;
+        let marcas = '';
+        if (r.ticks.length) {
+          const td = r.ticks.map(([t, s]) => `M${X(t).toFixed(1)} ${(Y(s) - 4).toFixed(1)}v8`).join('');
+          marcas = `<path d="${td}" fill="none" stroke="${g.color}" stroke-width="1" opacity=".45"/>`;
+        }
+        svg += `<g class="km__curva${visSet.has(g.id) ? ' km__oculta' : ''}" data-km-id="${esc(g.id)}">`
+          + `<path d="${path}" fill="none" stroke="${g.color}" stroke-width="2.2" stroke-linejoin="round"/>${marcas}</g>`;
+      });
+      svg += `<line class="km__guia" x1="0" x2="0" y1="${T0}" y2="${HH - B0}" stroke="#6b6b6b" stroke-width="1" stroke-dasharray="4 3" style="display:none"/>`
+        + `<circle class="km__punto" r="4.5" fill="#000" stroke="#fff" stroke-width="1.5" style="display:none"/></svg>`;
+      elSvg.innerHTML = svg;
+      elLey.innerHTML = mostrados.map((g) => {
+        const on = !visSet.has(g.id);
+        return `<li><button type="button" class="km__ley${on ? '' : ' km__apagada'}" data-km-id="${esc(g.id)}" aria-pressed="${on}" title="${on ? 'Ocultar' : 'Mostrar'} ${esc(g.nombre)}"><span class="punto" style="background:${g.color}"></span>${esc(g.nombre)} <span class="meta">(${g.obs.length})</span></button></li>`;
+      }).join('');
+      const nota = [chicos ? `Se omiten ${chicos} grupo${chicos === 1 ? '' : 's'} con menos de ${KM_MIN} proyectos.` : '',
+        resto.length && !estado.ampliar ? `Se muestran los ${KM_MAX} grupos más numerosos; quedan fuera ${resto.length} con ${resto.reduce((a, g) => a + g.obs.length, 0)} proyectos.` : '',
+      ].filter(Boolean).join(' ');
+      elRes.hidden = !nota;
+      elRes.textContent = nota;
+      const col = modo === 'bancada' ? 'Bancada o proponente' : 'Comisión';
+      elDat.innerHTML = `<details class="km__datos"><summary>Ver las cifras por grupo</summary><div class="tabla"><table><thead><tr><th>${col}</th><th class="n">Pasaron por comisión</th><th class="n">Salieron de comisión</th><th class="n">Siguen en comisión</th><th class="n">Mediana</th></tr></thead><tbody>${mostrados.map((g) => `<tr><td><span class="punto" style="background:${g.color}"></span>${esc(g.nombre)}</td><td class="n">${g.obs.length}</td><td class="n">${g.eventos}</td><td class="n">${g.obs.length - g.eventos}</td><td class="n">${g.r.mediana === null ? '<span class="meta">no alcanzada</span>' : `${g.r.mediana} días`}</td></tr>`).join('')}</tbody></table></div></details>`;
+      aplicarVisibilidad(mostrados);
+    }
+    const mover = (ev) => {
+      const svg = elSvg.querySelector('svg'), geo = estado.geom;
+      if (!svg || !geo || !estado.vis.length) { ocultarTip(); return; }
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = ((ev.clientX - rect.left) / rect.width) * geo.W, y = ((ev.clientY - rect.top) / rect.height) * geo.HH;
+      if (x < geo.L0 || x > geo.W - geo.R0 || y < geo.T0 || y > geo.HH - geo.B0) { ocultarTip(); return; }
+      const t = Math.max(0, Math.min(geo.xMax, ((x - geo.L0) / (geo.W - geo.L0 - geo.R0)) * geo.xMax));
+      let mejor = null, dm = Infinity;
+      for (const g of estado.vis) {
+        const s = kmValor(g.r, t), yy = geo.Y(s), d = Math.abs(yy - y);
+        if (d < dm) { dm = d; mejor = { g, s }; }
+      }
+      if (!mejor) { ocultarTip(); return; }
+      const guia = svg.querySelector('.km__guia'), punto = svg.querySelector('.km__punto');
+      if (guia) { guia.setAttribute('x1', geo.X(t).toFixed(1)); guia.setAttribute('x2', geo.X(t).toFixed(1)); guia.style.display = ''; }
+      if (punto) {
+        punto.setAttribute('cx', geo.X(t).toFixed(1)); punto.setAttribute('cy', geo.Y(mejor.s).toFixed(1));
+        punto.setAttribute('fill', mejor.g.color); punto.style.display = '';
+      }
+      elTip.hidden = false;
+      const dia = Math.round(t), km = mejor.g.r;
+      const hasta = km.hasta || Math.max(...mejor.g.obs.map((o) => o.t));
+      elTip.innerHTML = `<b class="km__tip-tit"><span class="punto" style="background:${mejor.g.color}"></span>${esc(mejor.g.nombre)}</b>
+        ${dia > hasta
+          ? `<p class="km__tip-dato">La curva se detiene en el día <b>${hasta}</b>: quedan muy pocos proyectos con ese tiempo.</p>`
+          : `<p class="km__tip-dato">A los <b>${dia} días</b>, <b>${kmPct(mejor.s)}</b> sigue sin dictaminar, archivar ni retirar.</p>`}`;
+      const wrap = caja.querySelector('.km__grafico'), wr = wrap.getBoundingClientRect();
+      const px = (rect.left - wr.left) + geo.X(t) * (rect.width / geo.W);
+      const py = (rect.top - wr.top) + geo.Y(mejor.s) * (rect.height / geo.HH);
+      elTip.style.top = `${Math.max(4, py - 58)}px`;
+      if (px > wr.width - 270) { elTip.style.left = `${Math.max(4, px - 12)}px`; elTip.style.transform = 'translateX(-100%)'; }
+      else { elTip.style.left = `${px + 12}px`; elTip.style.transform = 'none'; }
+      resaltar(mejor.g.id);
+    };
+    elSvg.addEventListener('pointermove', mover);
+    elSvg.addEventListener('pointerleave', () => { ocultarTip(); resaltar(null); });
+    const ver = (ev) => {
+      const b = ev.target.closest('.km__ley');
+      resaltar(b && !b.classList.contains('km__apagada') ? b.dataset.kmId : null);
+    };
+    elLey.addEventListener('mouseover', ver);
+    elLey.addEventListener('focusin', ver);
+    elLey.addEventListener('mouseleave', () => resaltar(null));
+    elLey.addEventListener('focusout', () => resaltar(null));
+    elLey.addEventListener('click', (ev) => {
+      const b = ev.target.closest('.km__ley');
+      if (!b) return;
+      const set = estado.ocultos[estado.modo], id = b.dataset.kmId;
+      if (set.has(id)) set.delete(id); else set.add(id);
+      aplicarVisibilidad(estado.mostrados);
+    });
+    caja.querySelectorAll('[data-km-modo]').forEach((b) => b.addEventListener('click', () => {
+      estado.modo = b.dataset.kmModo;
+      estado.ampliar = false;
+      caja.querySelectorAll('[data-km-modo]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      dibujar();
+    }));
+    btnAmpliar.addEventListener('click', () => { estado.ampliar = !estado.ampliar; dibujar(); });
+    dibujar();
+  }
+  const AYUDA_KM2 = `<p>Este gráfico mide <b>cuánto tiempo pasan los proyectos de ley en comisión</b> desde que son dirigidos a una comisión hasta que salen de ella: por <b>dictamen</b>, <b>archivo</b> o <b>retiro</b>.</p>
+    <p>El eje horizontal son los días desde que el proyecto pasó a comisión. El eje vertical es la proporción estimada de proyectos del grupo que <b>todavía sigue en comisión</b> (sin dictamen, archivo ni retiro). Todas las curvas empiezan en 100 % y bajan cuando los proyectos van saliendo.</p>
+    <p>Cada línea es un grupo: una <b>bancada</b> (o el proponente, si los autores no son parlamentarios) o una <b>comisión</b>. Los proyectos que al corte siguen en comisión cuentan con los días que llevan hasta la fecha de los datos. La curva se detiene cuando quedan menos de ${KM_RIESGO_MIN} proyectos con ese tiempo o más, porque con tan pocos un solo dictamen cambia mucho el resultado.</p>
+    <p><b>Cómo usarlo</b>: pasa el cursor por el gráfico para ver un grupo y un día concretos; pulsa un nombre de la leyenda para ocultarlo o mostrarlo; cambia arriba entre verlo por bancada o por comisión.</p>
+    <p>Técnicamente es una curva de <b>Kaplan-Meier</b> del tiempo en comisión.</p>`;
+  async function seccionTiemposKm(c, d) {
+    const cab = titulo('h2', 'Tiempo en comisión', AYUDA_KM2, ' id="t-km"');
+    let H, L;
+    try {
+      [H, L] = await Promise.all([cargarHitos(), cargarProyectos(c)]);
+    } catch (err) {
+      return `<section class="modulo-tiempos" aria-labelledby="t-km">${cab}<p class="meta">No se pudieron cargar los hitos de los proyectos: ${esc(err.message)}.</p></section>`;
+    }
+    const ini = d.iniciativas?.proyectos, filas = L.proyectos || [];
+    if (!ini?.filas?.length || !filas.length) {
+      return `<section class="modulo-tiempos" aria-labelledby="t-km">${cab}<p class="meta">Todavía no hay proyectos de ley con trámite para estimar los tiempos.</p></section>`;
+    }
+    const gruposB = new Map(), gruposC = new Map();
+    const corte = fechaLima(H.actualizado);
+    let totalCom = 0;
+    filas.forEach((p, i) => {
+      const [id] = p, x = H.pl?.[id], h = x?.h || [];
+      const ent = h.find((e) => e.c === 'comision' && e.f);
+      if (!ent) return;
+      const sal = h.find((e) => KM_SALIDA.has(e.c) && e.f);
+      const obs = { t: kmDias(ent.f, sal ? sal.f : corte), evento: sal ? 1 : 0 };
+      totalCom += 1;
+      const f = ini.filas[i] || [], autores = f[3] || [];
+      const bs = [...new Set(autores.map((j) => d.parlamentarios[j]?.bancada).filter(Boolean))];
+      const com = kmComision(x), claveC = 'C:' + norm(com);
+      if (!gruposC.has(claveC)) gruposC.set(claveC, { id: claveC, nombre: kmNombreComision(com), color: null, obs: [] });
+      gruposC.get(claveC).obs.push(obs);
+      let clave, nombre, color = null, okB = true;
+      if (bs.length === 1) {
+        clave = 'B:' + bs[0]; nombre = nombreSigla(d, bs[0]); color = d.color[bs[0]] || '#1f2a68';
+      } else if (bs.length > 1) {
+        clave = 'VARIAS'; nombre = 'Varias bancadas'; color = '#5d6d7e';
+      } else {
+        const prop = ini.proponentes?.[f[2]] || p[4] || 'Sin proponente';
+        const nprop = norm(prop);
+        if (KM_FUERA.test(nprop)) okB = false;
+        else { clave = 'P:' + nprop; nombre = /ejecutivo/i.test(nprop) ? 'Poder Ejecutivo' : prop; }
+      }
+      if (okB) {
+        if (!gruposB.has(clave)) gruposB.set(clave, { id: clave, nombre, color, obs: [] });
+        gruposB.get(clave).obs.push(obs);
+      }
+    });
+    if (!totalCom) {
+      return `<section class="modulo-tiempos" aria-labelledby="t-km">${cab}<p class="meta">Todavía no hay proyectos con registro de paso a comisión en el SPLEY.</p></section>`;
+    }
+    const armar = (mapa) => {
+      const todos = [...mapa.values()].sort((a, b) => b.obs.length - a.obs.length || a.nombre.localeCompare(b.nombre, 'es'));
+      todos.forEach((g, k) => { if (!g.color) g.color = KM_COLORES[k % KM_COLORES.length]; });
+      return todos.map((g) => ({ ...g, r: kmPasos(g.obs), eventos: g.obs.filter((o) => o.evento).length }));
+    };
+    const modos = { bancada: armar(gruposB), comision: armar(gruposC) };
+    if (!Object.values(modos).some((gs) => gs.some((g) => g.obs.length >= KM_MIN))) {
+      return `<section class="modulo-tiempos" aria-labelledby="t-km">${cab}<p class="meta">Todavía no hay grupos con al menos ${KM_MIN} proyectos que hayan pasado por comisión.</p></section>`;
+    }
+    despues.push(() => {
+      const caja = document.getElementById(`km-${c}`);
+      if (caja && caja.isConnected) montarKm(caja, modos);
+    });
+    return `<section class="modulo-tiempos" aria-labelledby="t-km">
+      ${cab}
+      <p>Cada curva muestra, para un grupo de proyectos (una bancada o una comisión), cuántos siguen en comisión <b>sin dictamen, archivo ni retiro</b> a medida que pasan los días desde que entraron a comisión. Cuanto más alta está la curva, más proyectos del grupo siguen pendientes.</p>
+      <p class="meta">${totalCom.toLocaleString('es-PE')} proyectos con paso a comisión en el SPLEY · datos al ${fecha(corte)}.</p>
+      <div class="km" id="km-${c}"></div>
+      <p class="meta km__nota">Cada escalón es un dictamen, archivo o retiro; una curva más alta indica que el grupo mantiene más proyectos en comisión, no que apruebe más. Las marcas verticales son proyectos que al corte seguían en comisión y se cuentan con los días que llevan. Cada curva se detiene cuando quedan menos de ${KM_RIESGO_MIN} proyectos con ese tiempo o más.</p>
+    </section>`;
+  }
+
   async function resumen(c, wid, vistaCoord) {
+    const d = await cargar(c);
     return `${migas(c)}
       <h1>${CAMARAS[c]}: Análisis</h1>
-      ${await mapa(c, wid, vistaCoord)}`;
+      ${await mapa(c, wid, vistaCoord)}
+      ${await seccionTiemposKm(c, d)}`;
   }
 
   async function sesiones(c) {
@@ -1677,6 +1971,74 @@
       <p class="meta">Fuente: <a href="${esc(dir[0].url || com.url)}">página de la comisión</a>.</p>`;
   }
 
+  // «En qué etapa está cada proyecto» en una comisión: el mismo gráfico de puntos de la portada, con los proyectos que
+  // constan en el trámite de la comisión (proyectos_por_comision en publicar.py) y su etapa actual en el SPLEY.
+  function diagramaProyectosComision(d, com) {
+    const x = d.iniciativas?.proyectos;
+    const titulo = '<h2 id="t-flujo-comision">En qué etapa está cada proyecto</h2>';
+    if (!x?.etapas?.length) return '';
+    const cuenta = com.proyectos || {};
+    const orden = ['presentado', 'dictaminado', 'agenda', 'enviado', 'publicado', 'archivado', 'retirado', 'otro'];
+    const vals = orden.map((k) => cuenta[k] || 0);
+    const total = vals.reduce((a, n) => a + n, 0);
+    const cab = (n) => `<div class="leyes-flujo__cab"><span>PROYECTOS DE LEY EN LA COMISIÓN</span><span>${n.toLocaleString('es-PE')} ${n === 1 ? 'proyecto' : 'proyectos'} en la comisión</span></div>`;
+    if (!total) {
+      return `<section class="leyes-flujo" aria-labelledby="t-flujo-comision">${cab(0)}${titulo}
+        <p class="leyes-flujo__sub">Todavía no hay proyectos de ley asociados a esta comisión en los expedientes del SPLEY leídos.</p></section>`;
+    }
+    const max = Math.max(...vals, 1);
+    const escala = 6;
+    const filas = Math.max(1, Math.ceil(Math.ceil(max / escala) / 12));
+    const alto = Math.max(96, filas * 12 - 4);
+    const col = (et, n) => {
+      const pts = n ? Math.max(1, Math.round(n / escala)) : 0;
+      const dots = Array.from({ length: pts }, () => '<span class="leyes-punto"></span>').join('');
+      return `<div class="leyes-col">
+        <div class="leyes-puntos" aria-hidden="true">${dots}</div>
+        <div class="leyes-num">${n.toLocaleString('es-PE')}</div>
+        <div class="leyes-etq">${esc(et)}</div>
+      </div>`;
+    };
+    const cols = vals.slice(0, 5).map((n, k) => col(x.etapas[k], n)).join('');
+    const cierre = vals.slice(5, 8).map((n, k) => `<span>${esc(x.etapas[k + 5])}: <b>${n.toLocaleString('es-PE')}</b></span>`).join(' · ');
+    return `<section class="leyes-flujo" aria-labelledby="t-flujo-comision">${cab(total)}${titulo}
+      <p class="leyes-flujo__sub">Distribución de los proyectos de ley que constan en el trámite de esta comisión según su estado actual en el SPLEY.${escala > 1 ? ` Cada punto representa ~${escala} proyectos.` : ''} Si un proyecto pasó por varias comisiones, cuenta en cada una.</p>
+      <div class="leyes-grid" style="--cols:5;--alto-puntos:${alto}px">${cols}</div>
+      <p class="leyes-flujo__nota">Cerrados o sin etapa: ${cierre}.</p>
+      <p class="leyes-flujo__pie"><a href="#/${d.c}/iniciativas">Ver todos los proyectos y mociones →</a></p>
+    </section>`;
+  }
+
+  // Lista de proyectos asignados a la comisión: buscador y páginas, como en la pestaña de proyectos de la cámara.
+  function listaProyectosComision(c, com) {
+    const xs = com.proyectos_lista || [];
+    const etq = `Proyectos asignados a la comisión <span class="meta">(${xs.length.toLocaleString('es-PE')})</span>`;
+    const ayuda = '<p>Proyectos cuyo trámite en el SPLEY registra esta comisión (asignación, dictamen o paso por ella). Un proyecto que pasó por varias comisiones aparece en cada una; el estado es el actual en el SPLEY.</p>';
+    if (!xs.length) return `${titulo('h2', etq, ayuda)}<p class="meta">Todavía no hay proyectos asignados a esta comisión en los expedientes del SPLEY leídos.</p>`;
+    const fila = (p) => {
+      const [id, numero, fecha, estado, tit] = p;
+      return `<tr><td class="n"><a href="${enlaceIni('pl', id)}">${numero}</a></td><td>${fecha ? fechaCorta(fecha) : '—'}</td><td><a href="${enlaceIni('pl', id)}">${esc(corto(legible(tit), 260))}</a></td><td>${esc(estado)}</td></tr>`;
+    };
+    despues.push(() => {
+      const q = document.getElementById('com-proy-q'), caja = document.getElementById('com-proy-lista'), nav = document.getElementById('com-proy-paginas');
+      if (!q || !caja || !nav) return;
+      const pag = paginador(nav, 10);
+      const pintar = () => {
+        const t = norm(q.value.trim());
+        const hall = xs.filter((p) => !t || norm(`${p[1]} ${p[2]} ${p[3]} ${p[4]}`).includes(t));
+        caja.innerHTML = `<p class="meta">${hall.length.toLocaleString('es-PE')} de ${xs.length.toLocaleString('es-PE')} proyectos</p>
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th></tr></thead><tbody>${hall.map(fila).join('')}</tbody></table></div>`;
+        pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
+      };
+      q.addEventListener('input', pintar);
+      pintar();
+    });
+    return `${titulo('h2', etq, ayuda)}
+      <div class="filtros"><input type="search" id="com-proy-q" placeholder="Buscar por número, título o estado" aria-label="Buscar proyectos asignados a la comisión"></div>
+      <div id="com-proy-lista"></div>
+      <nav class="paginas" id="com-proy-paginas" aria-label="Páginas de proyectos asignados a la comisión"></nav>`;
+  }
+
   function comision(c, d, com, modo, minVot, dc) {
     if (!com) return noHay();
     const persona = (id) => d.parlamentarios[d.idx[id]];
@@ -1733,23 +2095,65 @@
     const hemi = tit.length ? sala(d, { b: ult.b, v: d.parlamentarios.map((p) => (ids.has(p.id) ? 'p' : '-')).join('') }, 'bancada', (id) => cargo[id]) : '';
     const directorioTitulares = (com.directorio || []).some((x) => x.papel === 'Titular' && d.idx[x.id] !== undefined);
     const AYUDA_REGISTRO = '<p>Lo que consta en los documentos, sin deducir más: <b>registro</b> = primera y última hoja en que figura; <b>omisión documental</b> = un documento intermedio que no lo nombra (un acta que solo lista a los asistentes, una hoja parcial), que no es una baja. Una ausencia solo cuenta en una <b>hoja completa</b>: la que registra también a quienes no asistieron en ese papel. <b>Altas y bajas</b> solo se afirman con un documento (acta, oficio), que se cita.</p>';
-    return `${migas(c, ['comisiones', 'Comisiones'], esc(com.nombre))}
-      ${titulo('h1', esc(com.nombre), AYUDA_COMISIONES)}
-      <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a>${(com.otras || []).length ? ` (la cámara la lista también en ${com.otras.map((u, i) => `<a href="${esc(u)}">otra página${com.otras.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(', ')}; aquí se reúnen las sesiones de todas)` : ''}</p>
-      <p class="meta"><b>Asistencia de titulares: ${pct(a.pres, a.tit)}</b> (${a.pres} de ${a.tit} registros) · cobertura: ${coberturaTxt(a)}${a.excluidas ? `; ${a.excluidas === 1 ? 'la otra no tiene' : `las otras ${a.excluidas} no tienen`} evidencia de asistencia y queda${a.excluidas === 1 ? '' : 'n'} fuera` : ''}. Las licencias y las inasistencias justificadas no son incumplimientos: cuentan como no presentes porque el indicador mide presencia.</p>
-      ${dc ? frescura(dc) : ''}
-      ${directorioComision(d, com)}
-      ${hemi && !directorioTitulares ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. La presidencia va arriba y los demás miembros abajo, en filas. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}
+    const moduloDirectorio = directorioComision(d, com) || '<p class="meta">La cámara no publica directorio de esta comisión.</p>';
+    const moduloProyectos = `${diagramaProyectosComision(d, com)}${listaProyectosComision(c, com)}`;
+    const moduloAsistencia = `${hemi && !directorioTitulares ? `${titulo('h2', `Composición observada (${tit.length} titulares)`, '<p>Titulares en la última hoja completa en que se puede comprobar su presencia en la nómina, coloreados por la bancada que tienen hoy en el Pleno. La presidencia va arriba y los demás miembros abajo, en filas. Quien no figura en las hojas completas más recientes se lista aparte, en «Asistencia de los miembros», con lo que consta de su salida. Pasa el cursor sobre un asiento para ver el nombre y el cargo.</p>' + AYUDA_REGISTRO)}
       <p class="meta">Base: ${(com.hojas || []).length} hojas de asistencia leídas, del ${fecha(com.hojas[0])} al ${fecha(com.hojas[com.hojas.length - 1])}. Es la composición que consta en esos documentos, no la nómina acreditada por la cámara: las altas y bajas solo se afirman con un acta u oficio.</p>${hemi}` : ''}
       ${titulo('h2', tit.length ? `Asistencia de los miembros (${tit.length})` : 'Asistencia de los miembros', AYUDA_REGISTRO)}
       ${tit.length ? `<p class="meta">Titulares vigentes según las hojas (la más reciente leída: ${(com.hojas || []).length ? fecha(com.hojas[com.hojas.length - 1]) : '—'}). Asistencia sobre las sesiones con hoja leída en que figuran como titulares: quien se incorporó después o falta en algún documento tiene un denominador menor. Pulsa el título de una columna para ordenar.</p>
       <div class="tabla"><table class="ordenable"><thead><tr>${[['Nombre', 0], ['Bancada', 1], ['Cargo', 2], ['Registro como titular', 3], ['Asistencia', 4, 1], ['Licencias', 5, 1], ['Inas. justificadas', 6, 1], ['Inas. injustificadas', 7, 1]].map(([t, k, num]) => `<th class="${num ? 'n' : ''}"${k ? '' : ' aria-sort="ascending"'}><button type="button" class="orden" data-orden="${k}"${num ? ' data-num' : ''}>${t}<span aria-hidden="true"></span></button></th>`).join('')}</tr></thead><tbody>${filas}</tbody></table></div>` : (com.hojas || []).length ? '<p class="meta">Sin registros de asistencia disponibles para los titulares actuales: las hojas leídas no permiten confirmar quiénes integran hoy la comisión. Esto no significa que no tenga miembros.</p>' : `<p class="meta">Sin registros de asistencia disponibles: la comisión no ha publicado hojas de asistencia legibles${com.votaciones?.length ? ` (sí ${com.votaciones.length} votaciones)` : ''}. Esto no significa que no tenga miembros ni que no asistieran.</p>`}
       ${otros.length ? `${titulo('h3', `Titulares sin registro en las hojas completas más recientes (${otros.length})`, '<p>Figuraron como titulares en alguna hoja, pero no en las hojas completas posteriores (o figuran ahora como suplentes). Solo se afirma una baja si hay un documento que la acredite; si no, se dice únicamente que no figuran. Su asistencia se cuenta solo en las sesiones en que figuraron como titulares.</p>' + AYUDA_REGISTRO)}
       <div class="tabla"><table><thead><tr><th>Nombre</th><th>Bancada</th><th>Registro como titular</th><th class="n">Asistencia en ese registro</th><th>Situación documentada</th></tr></thead><tbody>${otros.map((m) => { const p = persona(m.id); return `<tr><td><a href="#/${c}/p/${m.id}">${esc(p.nombre)}</a></td><td><span class="punto" style="background:${d.color[p.bancada] || '#ccc'}"></span> ${esc(p.bancada)}</td><td>${registro(m, false)}${omis(m)}</td><td class="n">${pct(m.A, m.n)} <span class="meta">(${m.A} de ${m.n})</span></td><td>${situacion(m)}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
-      ${supl.length ? `<p><b>Suplentes que asistieron</b>: ${supl.map((m) => `<a href="#/${c}/p/${m.id}">${esc(persona(m.id).nombre)}</a> (${m.supl})`).join(', ')}.</p>` : ''}
-      <h2>Sesiones (${com.sesiones.length})</h2><ul class="lista">${sesiones || '<li>Sin sesiones registradas.</li>'}</ul>
-      ${vs.lista}
-      ${vs.analisis}`;
+      ${supl.length ? `<p><b>Suplentes que asistieron</b>: ${supl.map((m) => `<a href="#/${c}/p/${m.id}">${esc(persona(m.id).nombre)}</a> (${m.supl})`).join(', ')}.</p>` : ''}`;
+    const moduloSesiones = `<h2>Sesiones (${com.sesiones.length})</h2><ul class="lista">${sesiones || '<li>Sin sesiones registradas.</li>'}</ul>`;
+    const activo = /^(mds|pca)-[23]d$/.test(modo || '') ? 'analisis' : 'directorio';
+    const modulos = [
+      ['directorio', 'Directorio', moduloDirectorio],
+      ['proyectos', 'Proyectos de ley', moduloProyectos],
+      ['asistencia', 'Asistencia', moduloAsistencia],
+      ['sesiones', `Sesiones <span class="meta">(${com.sesiones.length})</span>`, moduloSesiones],
+      ['votaciones', `Votaciones <span class="meta">(${(com.votaciones || []).length})</span>`, vs.lista],
+      ['analisis', 'Análisis', vs.analisis],
+    ];
+    despues.push(() => {
+      const nav = document.getElementById('modulos-comision');
+      if (!nav) return;
+      const btns = [...nav.querySelectorAll('[role="tab"]')];
+      const activar = (k, foco = false) => {
+        const i = btns.findIndex((b) => b.dataset.modulo === k);
+        if (i < 0) return;
+        btns.forEach((b) => {
+          const on = b.dataset.modulo === k;
+          b.setAttribute('aria-selected', String(on));
+          b.tabIndex = on ? 0 : -1;
+          const panel = document.getElementById(`mod-com-${b.dataset.modulo}`);
+          if (panel) panel.hidden = !on;
+        });
+        if (foco) btns[i].focus();
+        window.dispatchEvent(new Event('resize'));
+      };
+      btns.forEach((b) => {
+        b.addEventListener('click', () => activar(b.dataset.modulo));
+        b.addEventListener('keydown', (ev) => {
+          const i = btns.indexOf(b);
+          let j = null;
+          if (ev.key === 'ArrowRight') j = (i + 1) % btns.length;
+          else if (ev.key === 'ArrowLeft') j = (i - 1 + btns.length) % btns.length;
+          else if (ev.key === 'Home') j = 0;
+          else if (ev.key === 'End') j = btns.length - 1;
+          if (j === null) return;
+          ev.preventDefault();
+          activar(btns[j].dataset.modulo, true);
+        });
+      });
+    });
+    return `${migas(c, ['comisiones', 'Comisiones'], esc(com.nombre))}
+      ${titulo('h1', esc(com.nombre), AYUDA_COMISIONES)}
+      <p class="meta">${com.sesiones.length} sesiones registradas: ${a.acreditadas} celebradas acreditadas (con documentos o votaciones publicadas)${a.programadas ? `, ${a.programadas} convocadas o programadas` : ''}${a.desconocidas ? `, ${a.desconocidas} de estado desconocido (fecha pasada, nada publicado)` : ''} · ${a.nominales} con votaciones con nombres · Fuente: <a href="${esc(com.url)}">página de la comisión</a>${(com.otras || []).length ? ` (la cámara la lista también en ${com.otras.map((u, i) => `<a href="${esc(u)}">otra página${com.otras.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(', ')}; aquí se reúnen las sesiones de todas)` : ''}</p>
+      <p class="meta"><b>Asistencia de titulares: ${pct(a.pres, a.tit)}</b> (${a.pres} de ${a.tit} registros) · cobertura: ${coberturaTxt(a)}${a.excluidas ? `; ${a.excluidas === 1 ? 'la otra no tiene' : `las otras ${a.excluidas} no tienen`} evidencia de asistencia y queda${a.excluidas === 1 ? '' : 'n'} fuera` : ''}. Las licencias y las inasistencias justificadas no son incumplimientos: cuentan como no presentes porque el indicador mide presencia.</p>
+      ${dc ? frescura(dc) : ''}
+      <nav class="pestanas modulos-comision" id="modulos-comision" role="tablist" aria-label="Módulos de la comisión">${modulos.map(([k, t]) => `<button type="button" role="tab" id="tab-com-${k}" aria-controls="mod-com-${k}" aria-selected="${k === activo}" tabindex="${k === activo ? '0' : '-1'}" data-modulo="${k}">${t}</button>`).join('')}</nav>
+      ${modulos.map(([k, , html]) => `<section class="modulo-com" id="mod-com-${k}" role="tabpanel" aria-labelledby="tab-com-${k}"${k === activo ? '' : ' hidden'} tabindex="0">${html}</section>`).join('')}`;
   }
 
   async function comisionesDe(d, m) {

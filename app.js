@@ -2159,10 +2159,13 @@
   async function comisionesDe(d, m) {
     let dc;
     try { dc = await cargarComisiones(d.c); } catch { return ''; }
-    const suyas = dc.comisiones.map((com) => [com, com.miembros.find((x) => x.id === m.id),
-      (com.directorio || []).find((x) => x.id === m.id)]).filter(([, x, dir]) => x || dir);
+    const suyas = dc.comisiones.map((com) => {
+      const miembro = com.miembros.find((x) => x.id === m.id);
+      return [com, miembro && miembro.vigente ? miembro : undefined,
+        (com.directorio || []).find((x) => x.id === m.id)];
+    }).filter(([, x, dir]) => x || dir);
     if (!suyas.length) return '';
-    return `${titulo('h2', 'Comisiones', '<p>Según las hojas de asistencia de las comisiones: cargo en la hoja más reciente en que figura y asistencia sobre las sesiones con hoja legible en que figura como titular. Las licencias cuentan como no presentes. Si la comisión aún no tiene hojas leídas, se muestra el cargo del directorio oficial publicado por la cámara.</p>')}
+    return `${titulo('h2', 'Comisiones', '<p>Según las hojas de asistencia de las comisiones: cargo de mesa directiva según el directorio oficial publicado por la cámara (si lo hay) y, si no, en la hoja más reciente en que figura; asistencia sobre las sesiones con hoja legible en que figura como titular vigente. Las licencias cuentan como no presentes. Si la comisión aún no tiene hojas leídas, se muestra el cargo del directorio oficial.</p>')}
       <ul class="lista">${suyas.map(([com, x, dir]) => {
         if (x) return `<li><a href="#/${d.c}/comisiones/${com.id}">${esc(com.nombre)}</a> <span class="etq">${esc(x.cargo)}</span><br><span class="meta">${x.cargo === 'Suplente' ? `asistió como suplente a ${x.supl} sesión${x.supl === 1 ? '' : 'es'}` : `asistió a ${x.A} de ${x.n} sesiones (${pct(x.A, x.n)})${x.L ? ` · ${x.L} con licencia` : ''}${x.J ? ` · ${x.J} inasistencia${x.J > 1 ? 's' : ''} justificada${x.J > 1 ? 's' : ''}` : ''}${x.I ? ` · ${x.I} inasistencia${x.I > 1 ? 's' : ''} injustificada${x.I > 1 ? 's' : ''}` : ''}`}</span></li>`;
         return `<li><a href="#/${d.c}/comisiones/${com.id}">${esc(com.nombre)}</a> <span class="etq">${esc(dir.cargo)}</span><br><span class="meta">Según el directorio oficial de la comisión; sin hojas de asistencia leídas.</span></li>`;

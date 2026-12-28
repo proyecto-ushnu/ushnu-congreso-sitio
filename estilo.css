@@ -828,3 +828,61 @@ main details.fase summary { margin: 0; }
 .medios-tipo--audio { background: #b36b00; }
 .medios-tipo--noticia { background: #3d7a4f; }
 .medios-mas summary { cursor: pointer; color: var(--azul); font-weight: 600; margin: 8px 0; }
+
+/* Porcentaje con su numerador y denominador (title, toque o teclado) */
+.frac, [data-frac] { cursor: help; }
+[data-frac]:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.matriz [data-frac]:focus-visible { outline: 3px solid var(--amarillo); outline-offset: -3px; box-shadow: inset 0 0 0 5px var(--azul); }
+.indicadores b .frac { display: inline; margin: 0; font-size: inherit; color: inherit; text-decoration: underline dotted 1px; text-underline-offset: 4px; }
+.caja-frac { width: auto; max-width: min(340px, calc(100vw - 16px)); padding: 8px 12px; font-size: .88rem; }
+
+/* Portada: etapas por cámara */
+.leyes-grupos { display: flex; gap: 0 22px; }
+.leyes-grupo { flex: var(--cols) 1 0; min-width: 0; display: flex; flex-direction: column; }
+.leyes-grupo .leyes-grid { flex: 1; }
+.leyes-grupo h3 { margin: 0 0 6px; font-size: .84rem; color: var(--azul); }
+.leyes-grupo .leyes-col { padding-left: 6px; padding-right: 6px; }
+.leyes-grupo .leyes-puntos { max-width: 96px; }
+.leyes-sub { font-size: .78rem; color: var(--gris); margin-top: 2px; }
+.leyes-flujo__det { margin: 10px 0 0; font-size: .92rem; }
+.leyes-flujo__det summary, .vigencia summary { cursor: pointer; color: var(--azul); width: fit-content; }
+.leyes-flujo__pie a { margin-left: 10px; white-space: nowrap; }
+@media (max-width: 1020px) {
+  .leyes-grupos { display: block; }
+  .leyes-grupo { margin-bottom: 18px; }
+  .leyes-grupo .leyes-puntos { min-height: var(--alto-grupo); margin-bottom: 10px; }
+}
+@media (max-width: 700px) {
+  .leyes-grupo .leyes-grid { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
+  .leyes-grupo .leyes-col { border-bottom: 0; }
+  .leyes-grupo .leyes-col:nth-child(2n) { border-right: 1px solid var(--linea); }
+  .leyes-grupo .leyes-col:last-child { border-right: 0; }
+  .leyes-flujo__pie a { display: flex; align-items: center; min-height: 44px; margin: 0; width: fit-content; border-bottom: 0; }
+  .leyes-flujo__det summary, .vigencia summary { padding: 10px 0; }
+}
+
+/* Vigencia de los datos de comisiones */
+.vigencia { margin: 0 0 14px; }
+.vigencia p { margin: 0 0 6px; }
+.vigencia .lista { margin: 6px 0 0; font-size: .9rem; }
+
+/* Análisis: resumen del periodo, en filas */
+.resumen-an { margin: 0 0 18px; border-top: 1px solid var(--linea); }
+.resumen-an div { display: grid; grid-template-columns: 210px 1fr; gap: 2px 16px; padding: 7px 0; border-bottom: 1px solid var(--linea); }
+.resumen-an dt { font-weight: 600; color: var(--azul); }
+.resumen-an dd { margin: 0; }
+@media (max-width: 700px) { .resumen-an div { grid-template-columns: 1fr; } }
+
+/* Votación: quién declara el resultado y cada recuento con su nombre */
+.resultado-fuente { margin: 0 0 14px; max-width: 78ch; font-size: .94rem; }
+.resultado-fuente p { margin: 0 0 6px; }
+.recuentos caption { text-align: left; font-weight: 600; padding: 8px 12px; }
+.recuentos th, .recuentos td { text-align: left; vertical-align: top; white-space: normal; }
+.recuentos td:nth-child(2) { white-space: nowrap; }
+@media (max-width: 640px) {
+  .recuentos, .recuentos tbody { display: block; }
+  .recuentos caption { display: block; }
+  .recuentos tr { display: grid; grid-template-columns: 1fr auto; border-bottom: 1px solid var(--linea); }
+  .recuentos th, .recuentos td { border-bottom: 0; }
+  .recuentos td.meta { grid-column: 1 / -1; padding-top: 0; }
+}

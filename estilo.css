@@ -137,7 +137,6 @@ main:focus, main:focus-visible { outline: 0; }
   .sub__menu a { width: 100%; min-height: 44px; padding: 0 12px; font-size: .92rem; }
   .marco { padding: 0; }
   main { padding: 18px 16px 48px; }
-  .transcripcion-tema, .intervencion { scroll-margin-top: 112px; }
 }
 @media (max-width: 520px) {
   .cab__marca-txt span { display: none; }
@@ -570,7 +569,7 @@ th.n .orden { flex-direction: row-reverse; }
 .volver-indice:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
 .intervencion--destacada { border-color: var(--azul); box-shadow: 0 0 0 3px rgba(31,42,104,.18); background: #f7f9ff; }
 @media (max-width: 600px) { .volver-indice { right: 14px; bottom: 14px; } }
-.transcripcion-tema, .intervencion { scroll-margin-top: 84px; }
+.transcripcion-tema, .intervencion { scroll-margin-top: 112px; }
 /* Cabecera de la transcripción y enlace al documento oficial */
 .transcripcion-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 6px; }
 .transcripcion-cab h2 { margin: 0; }
@@ -770,6 +769,10 @@ ol.tramite { list-style: none; margin: 1rem 0 .75rem; padding: 0; display: grid;
 .tramite-datos dt { color: var(--gris); font-size: .82rem; }
 .tramite-datos dd { margin: .1rem 0 0; font-weight: 600; line-height: var(--lh-ui); }
 .tramite-nota { max-width: 75ch; }
+.entre > li { padding: 16px 0; }
+.entre__cab { margin: 0 0 2px; }
+.entre .tramite-datos { margin: .6rem 0; gap: .5rem 1.5rem; font-size: .92rem; }
+.entre summary { cursor: pointer; color: var(--azul); width: fit-content; }
 main details.fase { border-top: 1px solid var(--linea); padding: .35rem 0; margin: 0; }
 main details.fase summary { margin: 0; }
 .fase summary, .historial > summary { cursor: pointer; color: var(--azul); padding: .3rem 0; }
@@ -847,6 +850,7 @@ main details.fase summary { margin: 0; }
 .leyes-flujo__det { margin: 10px 0 0; font-size: .92rem; }
 .leyes-flujo__det summary, .vigencia summary { cursor: pointer; color: var(--azul); width: fit-content; }
 .leyes-flujo__pie a { margin-left: 10px; white-space: nowrap; }
+.leyes-flujo__pie a:only-child { margin-left: 0; white-space: normal; }
 @media (max-width: 1020px) {
   .leyes-grupos { display: block; }
   .leyes-grupo { margin-bottom: 18px; }

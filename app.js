@@ -457,6 +457,7 @@
         <p class="leyes-flujo__nota">Trámite terminado sin ley: ${cierre}.</p>
         <details class="leyes-flujo__det"><summary>Leyes publicadas y de qué iniciativas vienen (${x.leyes.length})</summary><p class="meta">${varias} de estas ${x.leyes.length} leyes reúnen varias iniciativas. Además se publicaron ${x.otras_normas} resoluciones legislativas, que no son leyes.</p><ul class="lista">${leyes}</ul></details>
         <details class="leyes-flujo__det"><summary>Procedimientos especiales (${num(x.especiales.reduce((a, v) => a + v.n, 0))})</summary><ul class="lista">${esp}</ul></details>
+        <p class="leyes-flujo__pie"><a href="#/entre-camaras">Qué hizo el Senado con lo que aprobó Diputados&nbsp;→</a></p>
         <p class="leyes-flujo__pie">Ver todos los proyectos y mociones: <a href="#/diputados/iniciativas">Cámara de Diputados →</a> <a href="#/senado/iniciativas">Senado →</a></p>
       </section>`;
     };
@@ -832,13 +833,32 @@
     } catch { debatesIndice = null; }
     return debatesIndice;
   }
+  // Quien habla puede ser de la otra cámara (senadores en el Pleno de Diputados): su ficha, su foto y su bancada salen de la suya.
+  const cargarOradores = (xs) => Promise.all([...new Set(xs.map((x) => x.camara_orador).filter(Boolean))].map((c) => cargar(c).catch(() => null)));
+  const deOrador = (d, x) => cache[x.camara_orador] || d;
+  // El Diario suele escribir solo «El señor…»: ahí el rol se pone por la cámara de la sesión, así que manda la de la ficha.
+  const ROL_DE = { senado: ['Senador', 'Senadora'], diputados: ['Diputado', 'Diputada'] };
+  const rolOrador = (x) => x.cargo || (x.camara_orador && /^(Senador|Diputad)/.test(x.rol || '') ? ROL_DE[x.camara_orador][+x.rol.endsWith('a')] : x.rol) || '';
+  // Presidir (dar la palabra, llevar el orden) se cuenta aparte; no se valora el contenido del resto.
+  const alPresidir = (x) => x.rol === 'Presidencia';
+  const presidencia = (xs) => { const n = xs.filter(alPresidir).length; return [xs.length - n, n]; };
+  const cuentaIntervenciones = (vis, todas) => {
+    const [otras, n] = presidencia(vis);
+    return `${miles(vis.length)} de ${miles(todas.length)} ${todas.length === 1 ? 'intervención' : 'intervenciones'}${n && otras ? `: ${miles(otras)} sin presidir y ${miles(n)} al presidir la sesión` : ''}`;
+  };
+  const opcionesPresidencia = (xs) => {
+    const [otras, n] = presidencia(xs);
+    return `<option value="">Todas (${miles(xs.length)})</option><option value="otras">Sin presidir la sesión (${miles(otras)})</option><option value="presidir">Al presidir la sesión (${miles(n)})</option>`;
+  };
+  const pasaPresidencia = (x, v) => !v || alPresidir(x) === (v === 'presidir');
+  const enlaceAlDiario = (x) => `#/${x.camara}/sesion/${x.fecha}/transcripcion/${encodeURIComponent(x.sesion_id)}/${encodeURIComponent(x.participacion_id)}`;
   async function cargarDebateArchivo(archivo) {
     if (!archivo) throw new Error('La sesión no tiene transcripción disponible.');
     if (!debatesCache[archivo]) {
       debatesCache[archivo] = fetch(archivo, { cache: 'no-cache' }).then((r) => {
         if (!r.ok) throw new Error('No se encontró la transcripción.');
         return r.json();
-      });
+      }).then(async (ses) => { await cargarOradores(ses.participaciones || []); return ses; });
     }
     try { return await debatesCache[archivo]; }
     catch (e) { delete debatesCache[archivo]; throw e; }
@@ -899,12 +919,12 @@
   function renderIntervencion(d, p, n, sesionId = '') {
     const texto = p.texto || '';
     const largo = texto.length > 620;
-    const rol = p.cargo || p.rol || '';
-    const m = p.parlamentario ? d.porParl[p.parlamentario] : null;
+    const rol = rolOrador(p), dO = deOrador(d, p);
+    const m = p.parlamentario ? dO.porParl[p.parlamentario] : null;
     const nombre = p.orador || (m && m.nombre) || 'Orador no identificado';
-    const nombreHtml = m ? `<a href="#/${d.c}/p/${esc(m.id)}">${esc(nombre)}</a>` : esc(nombre);
+    const nombreHtml = m ? `<a href="#/${dO.c}/p/${esc(m.id)}">${esc(nombre)}</a>` : esc(nombre);
     const foto = m ? avatar(m, 64) : `<span class="avatar avatar--ini" style="width:64px;height:64px" aria-hidden="true">${esc(iniciales(nombre))}</span>`;
-    const bancada = p.grupo ? sigla(d, p.grupo) : '';
+    const bancada = p.grupo ? sigla(dO, p.grupo) : '';
     return `<article class="intervencion"${sesionId ? ` data-sesion-id="${esc(sesionId)}"` : ''} data-participacion="${esc(p.id)}">
       <div class="intervencion__foto">${foto}</div>
       <div class="intervencion__cuerpo">
@@ -1078,7 +1098,8 @@
               if (btn) { btn.textContent = 'Contraer'; btn.setAttribute('aria-expanded', 'true'); }
             }
             art.classList.add('intervencion--destacada');
-            setTimeout(() => art.scrollIntoView({ behavior: 'auto', block: 'start' }), 0);
+            art.tabIndex = -1;  // el teclado sigue desde el pasaje, no desde el inicio de la página
+            setTimeout(() => { art.scrollIntoView({ behavior: 'auto', block: 'start' }); art.focus({ preventScroll: true }); }, 0);
           }
         }
       });
@@ -1488,7 +1509,7 @@
       ${t?.x.tx?.k === 1 ? `<p class="meta">${t.x.tx.o.id === id ? 'Este es el título de la propuesta original. ' : ''}El texto cambió durante el trámite: abajo se ve en «Qué texto se tramita».</p>` : ''}
       ${titulo('h2', 'Trámite', AYUDA_TRAMITE)}
       ${t ? `${datosTramite(t)}${barraTramite(t)}${historialTramite(tipo, t)}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
-      ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}.</p>` : ''}
+      ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}. <a href="#/entre-camaras/${esc(id)}">Ver su recorrido entre las dos cámaras</a>.</p>` : ''}
       ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
       ${conj.length ? `<p>Dictamen conjunto con ${conj.length > 1 ? 'los proyectos' : 'el proyecto'} ${enlaces(conj)}.</p>` : ''}
       ${acum.length ? `<p>${moc ? `Se trató junto con ${acum.length > 1 ? 'las mociones' : 'la moción'}` : `Acumulado con ${acum.length > 1 ? 'los proyectos' : 'el proyecto'}`} ${enlaces(acum)}.</p>` : ''}
@@ -1499,6 +1520,20 @@
       <p>Estado: <b>${esc(x.estado)}</b>${t?.x.urg ? ' · Procedimiento de urgencia' : ''} · Fuente: <a href="${esc(x.url)}">expediente oficial</a>${t?.x.leido ? `, leído el ${dia(t.x.leido)}` : ''}</p>
       ${H.vias?.[t?.x.via] ? `<p>Procedimiento: ${esc(H.vias[t.x.via])}.</p>` : ''}
       ${vs.length ? `<h2>Votaciones del Pleno</h2><ul class="lista">${vs.map((e) => `<li><a href="#/${c}/v/${e.id}">${fecha(e.fecha)}, ${e.hora}</a>: ${esc(corto(legible(e.asunto, e.presidente), 200))}</li>`).join('')}</ul>` : ''}`;
+  }
+
+  // ---------- Entre cámaras (#/entre-camaras): la lista y cada recorrido, en entre-camaras.js ----------
+  let entreDatos = null;
+  const cargarEntre = () => (entreDatos = entreDatos || fetch('datos/entre-camaras.json', { cache: 'no-cache' })
+    .then((r) => { if (!r.ok) throw new Error(`entre-camaras.json: ${r.status}`); return r.json(); })
+    .catch((err) => { entreDatos = null; throw err; }));
+  async function entreCamaras(id) {
+    const [V, E, ...ds] = await Promise.all([import('./entre-camaras.js?v=20261228f'), cargarEntre(), ...Object.keys(CAMARAS).map(cargar)]);
+    const K = { E, hoy: fechaLima(E.actualizado), esc, legible, corto, dia, enDias, norm, titulo, ruta, enlaceIni, paginador };
+    if (!id) { despues.push(() => V.montarLista(K)); return V.vistaLista(K); }
+    const f = V.filaDe(E.filas, id);
+    if (!f) return `<h1>Ese proyecto no tiene un recorrido entre cámaras</h1><p>No consta que se haya remitido de una cámara a la otra. <a href="#/entre-camaras">Ver los que sí</a>.</p>`;
+    return V.vistaRecorrido({ ...K, f, H: await cargarHitos(), porId: Object.assign({}, ...ds.map((d) => d.porId)), tramite, barraTramite, historialTramite, resultado });
   }
 
   async function contenidoMociones(c) {
@@ -2518,12 +2553,14 @@
     } catch { /* sin datos de discursos: se muestra el estado vacío */ }
     const lista = datos.discursos || [];
     const minimo = datos.minimo_por_defecto ?? 0;
-    const ayuda = `<p>Intervenciones de ${esc(m.nombre)} en el Pleno, según la transcripción del Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Cada discurso enlaza a la sesión y a su transcripción; el texto es literal y puede contener marcas de la conversión del PDF.</p>`;
+    const ayuda = `<p>Intervenciones de ${esc(m.nombre)} en el Pleno, según la transcripción del Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Lo que dijo al presidir la sesión se cuenta aparte. Cada discurso enlaza a su pasaje en la transcripción, también si habló en la otra cámara; el texto es literal y puede contener marcas de la conversión del PDF.</p>`;
     if (!lista.length) return `${titulo('h2', 'Discursos', ayuda)}<p class="meta">No se registraron intervenciones de este parlamentario en las sesiones publicadas del Diario de los Debates.</p>`;
     despues.push(() => montarDiscursos(d, lista, minimo));
-    return `${titulo('h2', `Discursos (${lista.length})`, ayuda)}
+    const [otras, presidiendo] = presidencia(lista);
+    return `${titulo('h2', `Discursos (${miles(otras)}${presidiendo ? ` sin presidir y ${miles(presidiendo)} al presidir la sesión` : ''})`, ayuda)}
       <div class="filtros" id="disc-filtros">
         <input type="search" id="disc-q" placeholder="Buscar por tema, fecha, sesión o texto" aria-label="Buscar discursos">
+        ${presidiendo ? `<label class="meta">Intervenciones <select id="disc-rol">${opcionesPresidencia(lista)}</select></label>` : ''}
         <label class="meta">Mínimo de palabras <input type="number" id="disc-min" value="${minimo}" min="0" step="10"></label>
         <button type="button" class="boton-texto" id="disc-limpiar">Quitar filtros</button>
       </div>
@@ -2533,17 +2570,17 @@
 
   function montarDiscursos(d, lista, minimo = 0) {
     const caja = document.getElementById('disc-lista'), campo = document.getElementById('disc-q'), cuenta = document.getElementById('disc-cuenta');
-    const minCampo = document.getElementById('disc-min');
+    const minCampo = document.getElementById('disc-min'), rol = document.getElementById('disc-rol');
     if (!caja || !campo || !minCampo) return;
     const claves = lista.map((x) => norm(`${x.fecha} ${x.sesion || ''} ${x.tema || ''} ${x.texto || ''}`));
     const pintar = () => {
       const q = norm(campo.value.trim());
       const min = minCampo.value === '' ? 0 : Math.max(0, Number(minCampo.value) || 0);
-      const vis = lista.filter((x, k) => x.palabras >= min && (!q || claves[k].includes(q)));
-      cuenta.textContent = `${vis.length} de ${lista.length} ${lista.length === 1 ? 'discurso' : 'discursos'}`;
+      const vis = lista.filter((x, k) => x.palabras >= min && (!q || claves[k].includes(q)) && pasaPresidencia(x, rol?.value));
+      cuenta.textContent = cuentaIntervenciones(vis, lista);
       caja.innerHTML = vis.map((x) => `<article class="intervencion discurso">
         <div class="intervencion__cuerpo">
-          <div class="discurso__cab"><b><a href="#/${d.c}/sesion/${x.fecha}/transcripcion/${encodeURIComponent(x.sesion_id)}/${encodeURIComponent(x.participacion_id)}">Sesión del ${fecha(x.fecha)}</a></b></div>
+          <div class="discurso__cab"><b><a href="${enlaceAlDiario(x)}">Sesión del ${fecha(x.fecha)}</a></b>${x.camara !== d.c ? `<span class="meta">${CAMARAS[x.camara]}</span>` : ''}${alPresidir(x) ? '<span class="meta">Al presidir la sesión</span>' : ''}</div>
           <p class="meta">${x.tema ? `${esc(x.tema)} · ` : ''}${x.palabras.toLocaleString(NUM)} palabras · <a href="${esc(x.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a></p>
           ${cuerpoDiscurso(x.texto, campo.value)}
         </div>
@@ -2552,8 +2589,9 @@
     };
     campo.addEventListener('input', pintar);
     minCampo.addEventListener('input', pintar);
+    rol?.addEventListener('change', pintar);
     document.getElementById('disc-limpiar')?.addEventListener('click', () => {
-      campo.value = ''; minCampo.value = minimo; pintar(); campo.focus();
+      campo.value = ''; minCampo.value = minimo; if (rol) rol.value = ''; pintar(); campo.focus();
     });
     pintar();
   }
@@ -2671,16 +2709,17 @@
   // --- Discursos del Pleno: buscador por bancada, tema, fechas y texto ---
   let discursosCamaraIndice;
   function renderDiscursoCamara(d, x, consulta = '') {
-    const m = x.parlamentario ? d.porParl[x.parlamentario] : null;
+    const dO = deOrador(d, x), rol = rolOrador(x);
+    const m = x.parlamentario ? dO.porParl[x.parlamentario] : null;
     const nombre = x.orador || (m && m.nombre) || 'Orador no identificado';
     const foto = m ? avatar(m, 48) : `<span class="avatar avatar--ini" style="width:48px;height:48px" aria-hidden="true">${esc(iniciales(nombre))}</span>`;
-    const nombreHtml = x.parlamentario ? `<a href="#/${d.c}/p/${esc(x.parlamentario)}">${esc(nombre)}</a>` : esc(nombre);
-    const bancada = x.grupo ? sigla(d, x.grupo) : '';
+    const nombreHtml = m ? `<a href="#/${dO.c}/p/${esc(m.id)}">${esc(nombre)}</a>` : esc(nombre);
+    const bancada = x.grupo ? sigla(dO, x.grupo) : '';
     return `<article class="intervencion discurso">
       <div class="intervencion__foto">${foto}</div>
       <div class="intervencion__cuerpo">
-        <div class="discurso__cab"><b>${nombreHtml}</b>${bancada}<span class="meta">${fecha(x.fecha)} · ${x.palabras.toLocaleString(NUM)} palabras</span></div>
-        <p class="meta">${x.tema ? `${esc(x.tema)} · ` : ''}<a href="#/${d.c}/sesion/${x.fecha}/transcripcion/${encodeURIComponent(x.sesion_id)}/${encodeURIComponent(x.participacion_id)}">Ver sesión y transcripción</a> · <a href="${esc(x.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a></p>
+        <div class="discurso__cab"><b>${nombreHtml}</b>${bancada}<span class="meta">${rol ? `${esc(rol)} · ` : ''}${fecha(x.fecha)} · ${x.palabras.toLocaleString(NUM)} palabras</span></div>
+        <p class="meta">${x.tema ? `${esc(x.tema)} · ` : ''}<a href="${enlaceAlDiario(x)}">Ver sesión y transcripción</a> · <a href="${esc(x.url_pdf || '#')}" target="_blank" rel="noopener">Diario de los Debates (PDF)</a></p>
         ${cuerpoDiscurso(x.texto, consulta)}
       </div>
     </article>`;
@@ -2696,14 +2735,17 @@
     const ctrl = (k) => filtros.querySelector(`[data-df="${k}"]`);
     const minimo = idx.minimo_por_defecto ?? 0;
     const inicial = { desde: ctrl('desde').value, hasta: ctrl('hasta').value, min: String(minimo) };
-    const conDiscurso = new Set(datos.map((x) => x.parlamentario));
-    const todosParl = d.parlamentarios.filter((m) => conDiscurso.has(m.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    // Quienes hablaron en esta cámara; los de la otra, con su cámara al lado.
+    const conDiscurso = new Map(datos.filter((x) => x.parlamentario).map((x) => [x.parlamentario, x]));
+    const todosParl = [...conDiscurso].map(([id, x]) => ({ ...(deOrador(d, x).porParl[id] || { id, nombre: x.orador }), de: x.camara_orador }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    const sinFicha = datos.some((x) => !x.parlamentario);
     const poblarParl = (grupo) => {
       const sel = ctrl('parlamentario');
       const actual = sel.value;
       const lista = todosParl.filter((m) => !grupo || m.bancada === grupo);
-      sel.innerHTML = `<option value="">Todos</option>${lista.map((m) => `<option value="${esc(m.id)}">${esc(m.nombre)}</option>`).join('')}`;
-      sel.value = lista.some((m) => m.id === actual) ? actual : '';
+      sel.innerHTML = `<option value="">Todos</option>${lista.map((m) => `<option value="${esc(m.id)}">${esc(m.nombre)}${m.de !== d.c ? ` (${CAMARAS[m.de]})` : ''}</option>`).join('')}${sinFicha ? '<option value="-">Sin identificar</option>' : ''}`;
+      sel.value = (sinFicha && actual === '-') || lista.some((m) => m.id === actual) ? actual : '';
     };
     poblarParl(ctrl('grupo').value);
     const POR = 20;
@@ -2715,11 +2757,11 @@
       const grupo = ctrl('grupo').value, sesion = ctrl('sesion').value, parlamentario = ctrl('parlamentario').value;
       const min = ctrl('min').value === '' ? 0 : Math.max(0, Number(ctrl('min').value) || 0);
       const vis = datos.filter((x, k) => x.palabras >= min && (!q || claves[k].includes(q)) && (!grupo || x.grupo === grupo)
-        && (!parlamentario || x.parlamentario === parlamentario)
+        && (!parlamentario || (x.parlamentario || '-') === parlamentario) && pasaPresidencia(x, ctrl('rol').value)
         && (!sesion || x.sesion_id === sesion) && (!desde || x.fecha >= desde) && (!hasta || x.fecha <= hasta));
       const total = Math.max(1, Math.ceil(vis.length / POR));
       pagina = Math.min(pagina, total - 1);
-      cuenta.textContent = `${vis.length.toLocaleString(NUM)} de ${datos.length.toLocaleString(NUM)} ${datos.length === 1 ? 'discurso' : 'discursos'}${vis.length ? ` · ${pagina * POR + 1}–${Math.min(vis.length, (pagina + 1) * POR)}` : ''}`;
+      cuenta.textContent = `${cuentaIntervenciones(vis, datos)}${vis.length ? ` · ${pagina * POR + 1}–${Math.min(vis.length, (pagina + 1) * POR)}` : ''}`;
       caja.innerHTML = vis.slice(pagina * POR, (pagina + 1) * POR).map((x) => renderDiscursoCamara(d, x, ctrl('q').value)).join('')
         || '<p class="meta">Ningún discurso coincide con los filtros.</p>';
       activarIntervenciones(caja);
@@ -2734,7 +2776,7 @@
     filtros.addEventListener('input', cambiarFiltro);
     ctrl('grupo').addEventListener('change', () => { poblarParl(ctrl('grupo').value); pagina = 0; pintar(); });
     filtros.querySelector('[data-dlimpiar]').addEventListener('click', () => {
-      for (const k of ['q', 'grupo', 'parlamentario', 'sesion']) ctrl(k).value = '';
+      for (const k of ['q', 'grupo', 'parlamentario', 'sesion', 'rol']) ctrl(k).value = '';
       poblarParl('');
       ctrl('desde').value = inicial.desde; ctrl('hasta').value = inicial.hasta; ctrl('min').value = inicial.min;
       pagina = 0; pintar();
@@ -2760,6 +2802,8 @@
     }
     const idx = discursosCamaraIndice;
     const datos = (idx.discursos || []).filter((x) => x.camara === c);
+    await cargarOradores(datos);
+    const sinFicha = datos.filter((x) => !x.parlamentario).length;
     const minimo = idx.minimo_por_defecto ?? 0;
     const fechas = [...new Set(datos.map((x) => x.fecha).filter(Boolean))].sort();
     const minFecha = fechas[0] || '', maxFecha = fechas[fechas.length - 1] || '';
@@ -2769,11 +2813,12 @@
     despues.push(() => montarDiscursosCamara(d, { ...idx, discursos: datos }));
     return `${migas(c, ['discursos', 'Discursos'])}
       <h1>${CAMARAS[c]}: Discursos</h1>
-      <p class="meta">Intervenciones del Pleno según el Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Busca por bancada, sesión, rango de fechas o texto; cada discurso enlaza al perfil de quien lo pronunció y a la sesión donde consta.</p>
+      <p class="meta">Intervenciones del Pleno según el Diario de los Debates. El filtro de mínimo de palabras empieza en <b>${minimo} palabras</b>; puedes cambiarlo para ver intervenciones más breves. Busca por bancada, sesión, rango de fechas o texto; cada discurso enlaza al perfil de quien lo pronunció, aunque sea de la otra cámara, y a la sesión donde consta. Lo que se dice al presidir la sesión se cuenta aparte.${sinFicha ? ` ${sinFicha === 1 ? 'Una intervención no enlaza' : `${miles(sinFicha)} intervenciones no enlazan`} a ningún perfil porque el Diario no da el nombre o no coincide exactamente con el padrón: están en «Sin identificar».` : ''}</p>
       <div class="filtros" id="disc-camara-filtros">
         <input type="search" data-df="q" placeholder="Buscar por texto, tema, orador o sesión" aria-label="Buscar discursos">
         <label>Bancada <select data-df="grupo"><option value="">Todas</option>${grupos.map((s) => `<option value="${esc(s.sigla)}">${esc(s.nombre)} (${esc(s.sigla)})</option>`).join('')}</select></label>
         <label>Congresista <select data-df="parlamentario"><option value="">Todos</option></select></label>
+        <label>Intervenciones <select data-df="rol">${opcionesPresidencia(datos)}</select></label>
         <label>Sesión <select data-df="sesion"><option value="">Todas</option>${sesiones.map((s) => `<option value="${esc(s.sesion_id)}">${esc(fecha(s.fecha))} · ${esc(s.sesion || 'Sesión')}</option>`).join('')}</select></label>
         <label>Desde <input type="date" data-df="desde" value="${esc(minFecha)}" min="${esc(minFecha)}" max="${esc(maxFecha)}"></label>
         <label>Hasta <input type="date" data-df="hasta" value="${esc(maxFecha)}" min="${esc(minFecha)}" max="${esc(maxFecha)}"></label>
@@ -3933,6 +3978,7 @@
     let html;
     try {
       if (!c) html = await inicio();
+      else if (c === 'entre-camaras') html = await entreCamaras(sec);
       else if (!cam) html = noHay();
       else if (sec === '') html = await resumen(c);
       else if (sec === 'trabajo') html = await trabajoParlamentario(c);

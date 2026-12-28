@@ -3031,6 +3031,7 @@
 
   const coordSel = {};  // parlamentario seleccionado por cámara: sobrevive al cambio de vista y de método
   const coordZoom = {};  // acercamiento 2D por cámara, periodo y método
+  const POCAS_VOTACIONES = 15;  // con menos, el mapa se dibuja (mínimo: MIN_VOTACIONES en alianzas.py) con un aviso
   function coordenadas(d, w, metodo, dims) {
     const r = w.metodos[metodo][dims];
     const otra = w.metodos[metodo][dims === '2' ? '3' : '2'];
@@ -3040,7 +3041,9 @@
     const enMapa = new Set(r.puntos.map((p) => p[0]));
     // En una comisión, fuera del mapa solo cuentan sus votantes, no el resto de la cámara.
     const fuera = d.parlamentarios.filter((_, i) => !enMapa.has(i) && (!String(w.id).startsWith('com-') || w.validos[i] > 0));
-    return `<div class="coord" data-metodo="${metodo}" data-dims="${dims}">
+    const pocas = w.votaciones < POCAS_VOTACIONES
+      ? `<p class="aviso-datos"><b>Mapa con pocas votaciones (${w.votaciones})</b>: las posiciones son orientativas y pueden cambiar bastante con unas pocas votaciones más.</p>` : '';
+    return `${pocas}<div class="coord" data-metodo="${metodo}" data-dims="${dims}">
       <div class="coord__lienzo" id="coord-lienzo"></div>
       <div class="coord__lado"><div id="coord-ficha" class="micro en-lado" role="region" aria-label="Parlamentario seleccionado" aria-live="polite" hidden></div><p class="meta">Bancada de cada punto: la que tenía al ${fecha(w.referencia)}, última votación del periodo.</p>
         ${fuera.length ? `<p class="meta">Fuera del mapa por no compartir al menos tres votaciones válidas con los demás: ${fuera.map((m) => esc(m.nombre)).join('; ')}.</p>` : ''}
@@ -3586,7 +3589,7 @@
     const selDim = [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
     if (w) despues.push(() => montarCoordenadas(d, w, met, dims, votosVentana(d, w)));
     return `<p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
-      ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 15.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
+      ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 10. Con menos de ${POCAS_VOTACIONES} el mapa lleva un aviso: las posiciones son menos estables.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
         <p><b>PCA</b> (componentes principales) se aplica a la matriz de distancias; ahí sí se informa la varianza explicada acumulada de las componentes visibles.</p>
         <p>Por convención, la vista inicial pone a Fuerza Popular a la derecha (se invierte el eje X si hace falta). Rotar la vista 3D no cambia las coordenadas; «Restablecer vista» vuelve a esa orientación. Es el mismo método del análisis del Congreso 2021–2026 de Ushnu.</p><p><b>Uso</b>: posa el cursor sobre un punto para ver su microficha y haz clic para fijarla. Con la tarjeta abierta, «Comparar con otro parlamentario» espera a que hagas clic en otro punto del mapa y muestra su distancia de voto, su coincidencia y las últimas votaciones informativas en que coinciden o votan distinto. Más rápido: haz clic en un punto y luego <b>${TECLA_VARIOS} + clic</b> en otro; repítelo en un tercero para cambiar el segundo. Acerca con los botones, la rueda del ratón o dos dedos; ${dims === '3' ? 'arrastra para girar' : 'una vez acercado, arrastra para desplazarte; doble clic acerca en ese punto'}.</p>`, ' id="coordenadas"')}

@@ -84,6 +84,8 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   anillo.renderOrder = 10;
   anillo.visible = false;
   escena.add(anillo);
+  const anillo2 = anillo.clone();  // el otro punto de una comparación
+  escena.add(anillo2);
 
   const controles = new OrbitControls(camara, renderer.domElement);
   controles.enableDamping = true;
@@ -123,6 +125,7 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   }
   // Un arrastre (más de 6 px) nunca cuenta como clic: así rotar no abre fichas.
   let inicio = null, arrastre = false, actual = null;
+  renderer.domElement.addEventListener('mousedown', (ev) => { if (ev.shiftKey) ev.preventDefault(); });  // Shift + clic no selecciona texto
   renderer.domElement.addEventListener('pointerdown', (ev) => { inicio = [ev.clientX, ev.clientY]; arrastre = false; });
   renderer.domElement.addEventListener('pointermove', (ev) => {
     if (inicio && Math.hypot(ev.clientX - inicio[0], ev.clientY - inicio[1]) > 6) arrastre = true;
@@ -132,17 +135,19 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   });
   renderer.domElement.addEventListener('pointerleave', () => { actual = null; alSalir(); });
   renderer.domElement.addEventListener('pointerup', (ev) => {
-    if (!arrastre) alClic(bajo(ev), ev.clientX, ev.clientY);
+    if (!arrastre) alClic(bajo(ev), ev.clientX, ev.clientY, ev.shiftKey || ev.metaKey || ev.ctrlKey);
     inicio = null;
   });
 
-  function marcar(i) {
-    const m = mallas.find((x) => x.userData.i === i);
-    anillo.visible = !!m;
-    if (m) anillo.position.copy(m.position);
+  function marcar(i, j = null) {
+    const ms = [i, j === i ? null : j].map((k) => mallas.find((x) => x.userData.i === k));
     // La marcada, un poco mayor, queda por fuera de las vecinas que la rozan.
-    mallas.forEach((x) => { const e = x.userData.escala * (x === m ? 1.15 : 1); x.scale.set(e, e, x.isMesh ? e : 1); });
-    if (m) { const t = m.isSprite ? 0.16 : 0.12; anillo.scale.set(t, t, 1); }
+    mallas.forEach((x) => { const e = x.userData.escala * (ms.includes(x) ? 1.15 : 1); x.scale.set(e, e, x.isMesh ? e : 1); });
+    [anillo, anillo2].forEach((a, k) => {
+      const m = ms[k];
+      a.visible = !!m;
+      if (m) { const t = m.isSprite ? 0.16 : 0.12; a.position.copy(m.position); a.scale.set(t, t, 1); }
+    });
   }
   function pantalla(i) {
     const m = mallas.find((x) => x.userData.i === i);

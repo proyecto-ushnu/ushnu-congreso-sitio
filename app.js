@@ -228,8 +228,14 @@
     contradice_voto_registrado_sin_cambio_explicito: 'contradice un voto ya registrado sin decir que lo cambia',
     identidad_no_resuelta: 'no se identifica a la persona', evento_ambiguo: 'no se sabe a qué votación se refiere',
     evento_no_encontrado: 'no se encuentra la votación', evento_por_revisar: 'el registro de esta votación está por revisar',
-    fuentes_contradictorias: 'las fuentes no coinciden', sin_llamado: 'no se encuentra el llamado',
+    fuentes_contradictorias: 'las fuentes no coinciden', sin_llamado: 'no se encuentra el llamado', sin_total_en_el_acta: 'el acta no da el total',
+    registro_nominal_sin_votacion_igual: 'la lista de votos del acta no es la de ninguna votación leída de ese día',
+    varias_votaciones_con_el_mismo_registro: 'más de una votación tiene esa lista de votos',
+    asunto_del_acta_distinto: 'la votación con esa lista de votos trata de otro asunto',
+    orden_del_acta_distinto: 'el orden del acta no es el de las votaciones',
+    total_y_registro_nominal_distintos: 'el total y la lista de votos del acta llevan a votaciones distintas',
   };
+  const PEDIDO = { si: 'a favor', no: 'en contra', abstencion: 'abstención', presente: 'presente' };
   function totalesTexto(n, vot) {
     return vot ? `Sí ${n.S || 0} · No ${n.N || 0} · Abst. ${n.A || 0} · Sin resp. ${n.R || 0}` : `Presentes ${(n.p || 0) + (n.P || 0)} · Ausentes ${n.a || 0}`;
   }
@@ -243,12 +249,28 @@
     const impreso = vot ? `Sí ${tv[0]} · No ${tv[1]} · Abst. ${tv[2]}` : `Presentes ${imp.presente ?? '–'} · Ausentes ${imp.ausente ?? '–'}`;
     const fila = ([i, de, f]) => `<tr><td><a href="#/${d.c}/p/${d.parlamentarios[i].id}">${esc(d.parlamentarios[i].nombre)}</a></td><td>${VOTO[de][0]}</td><td>${VOTO[e.v[i]][0]}</td><td>${esc(f)}</td></tr>`;
     const nombre = (i, n) => (i >= 0 ? esc(d.parlamentarios[i].nombre) : esc(n || 'sin nombre'));
-    const pend = (e.cpend || []).map(([i, n, a, k]) => `<li>${nombre(i, n)}: ${esc(({ si: 'a favor', no: 'en contra', abstencion: 'abstención', presente: 'presente' })[a] || a || 'sin sentido')} · ${esc(CRITERIO[k] || k.replaceAll('_', ' '))}</li>`).join('');
+    const pend = (e.cpend || []).map(([i, n, a, k]) => `<li>${nombre(i, n)}: ${esc(PEDIDO[a] || a || 'sin sentido')} · ${esc(CRITERIO[k] || k.replaceAll('_', ' '))}</li>`).join('');
     return `<h2>Constancias</h2>
       <p class="meta">La Presidencia dejó constancia ${vot ? 'del voto' : 'de la asistencia'} de estas personas (en el acta o al pie del reporte). El registro original no cambia; el resultado consolidado las incorpora una sola vez y se usa en los indicadores. Los totales impresos se conservan tal cual.</p>
       <div class="tabla"><table><tbody><tr><th>Totales impresos</th><td>${impreso}</td></tr><tr><th>Registro original</th><td>${totalesTexto(n0, vot)}</td></tr><tr><th>Consolidado</th><td>${totalesTexto(cuenta(e), vot)}</td></tr></tbody></table></div>
       ${e.const ? `<div class="tabla"><table><thead><tr><th>Nombre</th><th>Registro original</th><th>Consolidado</th><th>Fuente</th></tr></thead><tbody>${e.const.map(fila).join('')}</tbody></table></div>` : ''}
       ${pend ? `<p class="meta">Pendientes de revisión (no se aplican):</p><ul class="lista">${pend}</ul>` : ''}`;
+  }
+
+  // Las que no están en ningún evento: se cuentan y se enlaza el acta, sin asignarles una votación o un llamado.
+  function constanciasSueltas(d) {
+    if (!d.constancias) return '';
+    const { voto: v, asistencia: a, sin_evento: sueltas } = d.constancias, juntas = new Map();
+    for (const [f, tipo, i, n, valor, k, url, p] of sueltas) {
+      const clave = [f, tipo, valor, k, url, p].join('|');
+      if (!juntas.has(clave)) juntas.set(clave, { f, tipo, valor, k, url, p, quienes: [] });
+      juntas.get(clave).quienes.push(i >= 0 ? d.parlamentarios[i].nombre : n || 'sin nombre');
+    }
+    const enEvento = (v.pendiente || 0) + (a.pendiente || 0) - sueltas.length;
+    const cuantas = (n, uno, varios) => `${miles(n || 0)} ${n === 1 ? uno : varios}`;
+    return `<h2>Constancias sin votación o llamado (${sueltas.length})</h2>
+      <p class="meta">El acta deja constancia del voto o de la asistencia de estas personas, pero no se puede ligar con certeza a ninguna votación o llamado de los leídos: no se aplican. Del resto, se incorporaron ${cuantas(v.aplicada, 'voto', 'votos')} y ${cuantas(a.aplicada, 'asistencia', 'asistencias')}, ${cuantas((v.ya_registrada || 0) + (a.ya_registrada || 0), 'ya constaba', 'ya constaban')} y ${cuantas(enEvento, 'sigue pendiente', 'siguen pendientes')} en la página de su votación o llamado.</p>
+      <ul class="lista">${[...juntas.values()].map((x) => `<li>${fecha(x.f)}, ${x.tipo === 'voto' ? `voto ${PEDIDO[x.valor] || 'sin sentido'}` : 'asistencia'}: ${esc(x.quienes.join('; '))} · ${esc(CRITERIO[x.k] || x.k.replaceAll('_', ' '))} <span class="meta">(<a href="${esc(x.url)}#page=${x.p}">acta, p. ${x.p}</a>)</span></li>`).join('') || '<li>Ninguna.</li>'}</ul>`;
   }
 
   function resultado(e) {
@@ -796,11 +818,11 @@
     </section>`;
   }
 
-  async function resumen(c, wid, vistaCoord) {
+  async function resumen(c, wid, vistaCoord, par, div) {
     const d = await cargar(c);
     return `${migas(c)}
       <h1>${CAMARAS[c]}: Análisis</h1>
-      ${await mapa(c, wid, vistaCoord)}
+      ${await mapa(c, wid, vistaCoord, par, div)}
       ${await seccionTiemposKm(c, d)}`;
   }
 
@@ -1219,18 +1241,22 @@
     hora: 'el asunto no la cita; se enlaza porque la hora de un resultado registrado en el portal coincide con esta votación y con ninguna otra',
   };
   const COMO_CORTO = { numero: 'Citada en el asunto', hora: 'Enlazada por la hora del portal' };
+  // Cómo se enlazó una votación con la moción y qué registró el portal, con la diferencia de hora.
+  function enlacePortal(m, e) {
+    const v = m.votaciones.find((x) => x[0] === e.id) || [];
+    const [fp, hp] = (v[4] || '').split(' ');
+    const dif = v[3] === 0 ? 'en el mismo minuto que el acta' : `${Math.abs(v[3]) >= 120 ? `${Math.floor(Math.abs(v[3]) / 60)} h ${Math.abs(v[3]) % 60} min` : `${Math.abs(v[3])} min`} ${v[3] > 0 ? 'después' : 'antes'} de la hora del acta (${e.hora})`;
+    const seg = v[2] ? ` Según el portal, «${esc(v[2])}» a las ${hp}${fp !== e.fecha ? ` del ${fecha(fp)}` : ''}: ${dif}.${v[5] ? ' <span class="etq aviso">problemático: más de 12 horas de diferencia</span>' : ''}` : '';
+    return `${COMO_CORTO[v[1]] || ''}.${seg}`;
+  }
   function mocionesVotacion(c, e) {
     const ms = e.mociones.filter((id) => mociones[id]);
     if (!ms.length) return '';
     const items = ms.map((id) => {
       const m = mociones[id];
-      const v = m.votaciones.find((x) => x[0] === e.id) || [];
-      const [fp, hp] = (v[4] || '').split(' ');
-      const dif = v[3] === 0 ? 'en el mismo minuto que el acta' : `${Math.abs(v[3]) >= 120 ? `${Math.floor(Math.abs(v[3]) / 60)} h ${Math.abs(v[3]) % 60} min` : `${Math.abs(v[3])} min`} ${v[3] > 0 ? 'después' : 'antes'} de la hora del acta (${e.hora})`;
-      const seg = v[2] ? ` Según el portal, «${esc(v[2])}» a las ${hp}${fp !== e.fecha ? ` del ${fecha(fp)}` : ''}: ${dif}.${v[5] ? ' <span class="etq aviso">problemático: más de 12 horas de diferencia</span>' : ''}` : '';
       return `<li><b><a href="${enlaceIni('moc', id)}">Moción ${m.numero}</a></b>: ${esc(corto(m.sumilla, 320))}<br>
         <span class="meta">${esc(m.tipo)} · presentada el ${fecha(m.fecha)}${m.firmantes.length ? `. Autores: ${firmantesMocion(c, m)}` : ''} · Estado en el portal: ${esc(m.estado)}</span><br>
-        <span class="meta">${COMO_CORTO[v[1]] || ''}.${seg}</span></li>`;
+        <span class="meta">${enlacePortal(m, e)}</span></li>`;
     }).join('');
     return `${titulo('h2', 'Mociones de orden del día', `<p>Mociones del <a href="${PORTAL_MOCIONES}">portal de mociones</a> enlazadas con esta votación.</p>
       <p><b>Citada en el asunto</b>: ${COMO.numero}. <b>Por la hora del portal</b>: ${COMO.hora}.</p>
@@ -1267,19 +1293,21 @@
       .sort((a, b) => a.f.localeCompare(b.f) || cad.indexOf(a.id) - cad.indexOf(b.id));
     return { x, cad, hs, abierto: !!ult.ab, falta: ult.falta || [], et: ult.et, hoy: fechaLima(H.actualizado) };
   }
+  // El debate que sigue a la concurrencia es parte de esa sesión (hitos.etapa_mocion): el hito que cuenta es la concurrencia.
+  const hitoFinal = (hs) => { let k = hs.length - 1; while (k > 0 && hs[k].c === 'debate') k -= 1; return hs[k].c === 'concurre' ? hs[k] : hs[hs.length - 1]; };
   // Días desde la presentación. null si la fuente fecha un paso antes de ella: no se sabe cuál fecha está mal.
   const diasTramite = ({ hs, abierto, hoy }) => (hs[0].c === 'presentado' ? diasEntre(hs[0].f, abierto ? hoy : hs[hs.length - 1].f) : null);
   const ultimoRegistro = (hs) => hs.reduce((z, h) => { const f = h.u || h.f; return f > z ? f : z; }, '');
   const SIN_DURACION = 'La fuente registra un paso con fecha anterior a la presentación, así que no se calcula cuánto duró.';
   function resumenTramite(t) {
-    const { hs, abierto } = t, z = hs[hs.length - 1], total = diasTramite(t);
+    const { hs, abierto } = t, z = hitoFinal(hs), total = diasTramite(t);
     if (total === null) return SIN_DURACION;
     if (!abierto) return `Trámite terminado (${esc(z.t.toLowerCase())}): ${total === 0 ? 'empezó y terminó el mismo día' : `<b>${enDias(total)}</b> desde la presentación`}.`;
     return `<b>${esc(t.et?.t || z.t)}</b>. Lleva <b>${total === 0 ? 'menos de un día' : enDias(total)}</b> desde la presentación; el último registro es del ${dia(ultimoRegistro(hs))}.`;
   }
   // Lo esencial, en cifras: dónde está, quién tiene que actuar, qué suele seguir y cuánto lleva.
   function datosTramite(t) {
-    const { hs, abierto, hoy, et } = t, z = hs[hs.length - 1], total = diasTramite(t), ult = ultimoRegistro(hs);
+    const { hs, abierto, hoy, et } = t, z = hitoFinal(hs), total = diasTramite(t), ult = ultimoRegistro(hs);
     const xs = abierto ? [['Etapa actual', et?.t || z.t], ['A quién le toca actuar', et?.o], ['Siguiente trámite habitual', et?.s]]
       : [['Resultado', [z.t, z.k?.[0]].filter(Boolean).join(z.c === 'publicado' ? ': ' : ', ')], ['Fecha', dia(z.f)]];
     if (total !== null) xs.push([abierto ? 'Desde la presentación' : 'Duración del trámite', total === 0 ? 'Menos de un día' : enDias(total)]);
@@ -1482,6 +1510,14 @@
       <div id="dur-caja">${pintar(ini)}</div>`;
   }
 
+  // Fiscalización: la lista y el bloque de la ficha viven en fiscalizacion.js, que recibe de aquí todo lo que usa.
+  const cargarFiscalizacion = () => import('./fiscalizacion.js?v=20261228a');
+  const paraFiscalizacion = (c) => ({
+    esc, legible, corto, dia, norm, hitoFinal, enlace: (id) => enlaceIni('moc', id), numero: numIni,
+    votacion: (ev) => cache[c].porId[ev], enlaceVotacion: (e) => `#/${c}/v/${esc(e.id)}`, resultado, portal: enlacePortal,
+    fuente: (e) => (e.res ? `Resultado según ${e.res.u ? `<a href="${esc(e.res.u)}">${FUENTE_RES[e.res.f]}</a>` : FUENTE_RES[e.res.f]}.` : ''),
+    firmantes: (m) => firmantesMocion(c, m), titulo, paginador, portalMociones: PORTAL_MOCIONES,
+  });
   async function iniciativa(c, tipo, id) {
     const [d, H] = await Promise.all([cargar(c), cargarHitos()]);
     const moc = tipo === 'moc';
@@ -1503,6 +1539,8 @@
     const conj = t?.x.conj || [], acum = (t?.x.acum || []).filter((k) => !conj.includes(k));
     const enlaces = (ks) => ks.map((k) => `<a href="${enlaceIni(tipo, k)}">${numIni(k)}</a>`).join(', ').replace(/, (<a [^,]*)$/, ' y $1');
     const vs = [...new Set(x.vs)].map((v) => d.porId[v]).filter(Boolean);
+    const fis = moc && t?.x.fis ? await cargarFiscalizacion().then((F) => F.detalle(id, mociones, H.moc, paraFiscalizacion(c)))
+      .catch(() => '<p class="meta">No se pudo cargar el detalle de fiscalización.</p>') : '';
     return `${ruta([['#/', 'Inicio'], [`#/${c}`, CAMARAS[c]], [`#/${c}/iniciativas${moc ? '/mociones' : ''}`, moc ? 'Mociones' : 'Proyectos de ley'], [null, `${nombre} ${x.n}`]])}
       <p class="antetitulo">${nombre} ${esc(id)}${/-CR$/.test(id) ? ' · presentado al Congreso en conjunto' : ''}</p>
       <h1 class="asunto">${esc(x.titulo)}</h1>
@@ -1513,7 +1551,7 @@
       ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
       ${conj.length ? `<p>Dictamen conjunto con ${conj.length > 1 ? 'los proyectos' : 'el proyecto'} ${enlaces(conj)}.</p>` : ''}
       ${acum.length ? `<p>${moc ? `Se trató junto con ${acum.length > 1 ? 'las mociones' : 'la moción'}` : `Acumulado con ${acum.length > 1 ? 'los proyectos' : 'el proyecto'}`} ${enlaces(acum)}.</p>` : ''}
-      ${t && !moc ? textoTramite(H, t, id) : ''}
+      ${t && !moc ? textoTramite(H, t, id) : ''}${fis ? `${fis}<p class="meta"><a href="#/${c}/iniciativas/fiscalizacion">Toda la fiscalización de la cámara</a></p>` : ''}
       ${t ? seccionDuracion(H, tipo, id) : ''}
       <h2>Datos</h2>
       <p>${x.meta}</p>
@@ -1612,20 +1650,32 @@
         <ul class="lista">${L.congreso.map((p) => `<li><a href="${enlaceIni('pl', p[0])}">Proyecto ${p[1]}: ${esc(corto(legible(p[5]), 200))}</a><br><span class="meta">${fecha(p[2])} · ${esc(p[4])} · ${esc(p[3])}</span></li>`).join('')}</ul>` : ''}`;
   }
 
-  // Iniciativas: proyectos de ley y mociones en una sola vista, con una sola ficha de estadísticas desplegable.
+  async function contenidoFiscalizacion(c) {
+    const [d, H, F] = await Promise.all([cargar(c), cargarHitos(), cargarFiscalizacion()]);
+    const casos = F.casos(mociones, H.moc, c), u = paraFiscalizacion(c);
+    despues.push(() => F.montar(document.getElementById('fis'), casos, u));
+    return F.vista(casos, F.fuera(d.iniciativas?.mociones, mociones, c), u);
+  }
+
+  // Iniciativas: cada pestaña dice su contenido, cuántas cuenta y qué estadísticas lleva. Fiscalización no lleva: sus casos son
+  // pocos y de mecanismos distintos, y una barra de porcentajes se leería como tasa de éxito.
+  const PESTANAS_INI = {
+    proyectos: { t: 'Proyectos de ley', ruta: '', estadisticas: 'proyectos', n: (x) => x?.proyectos?.filas.length || 0, contenido: contenidoProyectos },
+    mociones: { t: 'Mociones', ruta: '/mociones', estadisticas: 'mociones', n: (x) => x?.mociones?.filas.length || 0, contenido: contenidoMociones },
+    fiscalizacion: { t: 'Fiscalización', ruta: '/fiscalizacion', estadisticas: '', contenido: contenidoFiscalizacion,
+      n: (x) => x?.mociones?.filas.filter((f) => x.mociones.mecanismo_tipo?.[f[0]]).length || 0 },
+  };
   async function iniciativas(c, tab, extra) {
     if (tab === 'pl' || tab === 'moc') return iniciativa(c, tab, extra);
     const d = await cargar(c);
     const busq = tab === 'p' ? extra : '';
-    if (tab === 'p') tab = 'proyectos';
-    const moc = tab === 'mociones';
-    const n = (clase) => d.iniciativas?.[clase]?.filas.length || 0;
-    const enlace = (k, t) => `<a href="#/${c}/iniciativas${k === 'mociones' ? '/mociones' : ''}"${(k === 'mociones') === moc ? ' aria-current="page"' : ''}>${t} <span class="meta">${n(k).toLocaleString(NUM)}</span></a>`;
-    const cuerpo = moc ? await contenidoMociones(c) : await contenidoProyectos(c, busq);
+    const activa = Object.keys(PESTANAS_INI).includes(tab) ? tab : 'proyectos', P = PESTANAS_INI[activa];
+    const enlace = ([k, x]) => `<a href="#/${c}/iniciativas${x.ruta}"${k === activa ? ' aria-current="page"' : ''}>${x.t} <span class="meta">${x.n(d.iniciativas).toLocaleString(NUM)}</span></a>`;
+    const cuerpo = await P.contenido(c, busq);
     return `${migas(c, ['iniciativas', 'Proyectos y mociones'])}
-      ${titulo('h1', `${CAMARAS[c]}: Proyectos de ley y mociones`, '<p>Lo que se presenta en la cámara: proyectos de ley del SPLEY y mociones de orden del día del portal del Congreso. Las estadísticas se calculan sobre el conjunto elegido.</p>')}
-      <nav class="pestanas" aria-label="Proyectos de ley y mociones">${enlace('proyectos', 'Proyectos de ley')}${enlace('mociones', 'Mociones')}</nav>
-      <details class="estadisticas-caja"><summary>Estadísticas</summary>${estadisticas(d, moc ? 'mociones' : 'proyectos')}</details>
+      ${titulo('h1', `${CAMARAS[c]}: Proyectos de ley y mociones`, '<p>Lo que se presenta en la cámara: proyectos de ley del SPLEY y mociones de orden del día del portal del Congreso. Las estadísticas se calculan sobre el conjunto elegido. «Fiscalización» reúne, de esas mismas mociones, las que piden cuentas a una autoridad o una comisión investigadora.</p>')}
+      <nav class="pestanas" aria-label="Proyectos de ley y mociones">${Object.entries(PESTANAS_INI).map(enlace).join('')}</nav>
+      ${P.estadisticas ? `<details class="estadisticas-caja"><summary>Estadísticas</summary>${estadisticas(d, P.estadisticas)}</details>` : ''}
       ${cuerpo}`;
   }
 
@@ -2901,6 +2951,7 @@
       <h2>Otros avisos (${otrosU.length})</h2>
       <p class="meta">Un mismo aviso se repite por cada llamado o votación del documento; se muestra una vez, con el número de veces que aparece.</p>
       <ul class="lista">${otrosU.map(({ a, n }) => `<li>${a.evento ? `<a href="#/${c}/v/${a.evento}">${a.evento}</a>: ` : ''}${esc(a.aviso)} <span class="meta">(${n})</span></li>`).join('') || '<li>Ninguno.</li>'}</ul>
+      ${constanciasSueltas(d)}
       <h2>Diferencias entre la versión provisional y la aprobada (${d.diferencias.length})</h2>
       <ul class="lista">${d.diferencias.map((x) => `<li><a href="#/${c}/v/${x.evento}">${x.evento}</a>: ${esc(d.parlamentarios[d.idx[x.parlamentario]]?.nombre || x.parlamentario)}, «${esc(x.provisional || 'sin fila')}» en la provisional y «${esc(x.aprobada || 'sin fila')}» en la aprobada</li>`).join('') || '<li>Ninguna.</li>'}</ul>
       <h2>Cómo se leen los datos</h2>
@@ -2909,7 +2960,7 @@
         <h3>Asistencia</h3><p>Presente, ausente o con licencia en cada pase de lista. Las constancias de asistencia del acta cuentan como presente. Las licencias cuentan como no presentes en el porcentaje y se muestran aparte. No cuentan la Junta Preparatoria ni la sesión de instalación.</p>
         <h3>Votaciones</h3><p>Sí, No, Abstención, sin respuesta, ausente o licencia. Los votos consolidan el registro electrónico y las constancias nominales de voto del acta o del reporte.</p>
       </div><div>
-        <h3>Coincidencia y coordenadas</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Coordenadas parlamentarias</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se usan los meses con al menos 15.</p>
+        <h3>Coincidencia y coordenadas</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Coordenadas parlamentarias</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se calculan los meses con al menos 10 de esas votaciones y, con menos de ${POCAS_VOTACIONES}, el mapa lleva un aviso porque las posiciones son menos estables.</p>
         <h3>Iniciativas</h3><p>Proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> y mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. El tipo del proyecto es una clasificación indicativa del título. La bancada proponente es la actual, no necesariamente la que tenía al presentar la iniciativa.</p>
         <h3>Visitas</h3><p>Ingresos registrados en el <a href="https://wb2server.congreso.gob.pe/regvisitastransparencia/">registro de visitas del Congreso</a>: el edificio y la persona o unidad visitada. No dicen qué se trató ni prueban influencia. Las variantes de una misma entidad se unen; los visitantes homónimos se suman.</p>
       </div></div>
@@ -2932,7 +2983,7 @@
     const out = {};
     for (const [s, c] of Object.entries(n)) {
       const o = Object.entries(c).sort((a, b) => b[1] - a[1]);
-      out[s] = { may: o[0][1] > o[1][1] ? o[0][0] : null, con: o[0][1], tot: o[0][1] + o[1][1] + o[2][1] };
+      out[s] = { may: o[0][1] > o[1][1] ? o[0][0] : null, con: o[0][1], tot: o[0][1] + o[1][1] + o[2][1], n: c };
     }
     return out;
   }
@@ -3738,7 +3789,24 @@
       <dl class="resumen-an">${filas.map(([k, a, b]) => `<div><dt>${k}</dt><dd>${esc(a)}${b ? ` <span class="meta">${esc(b)}</span>` : ''}</dd></div>`).join('')}</dl>`;
   }
 
-  async function mapa(c, wid, vistaCoord) {
+  // Detalle de cada celda de la matriz del Pleno (coincidencias.js). El par y el filtro van en la dirección, sin volver a dibujar
+  // la página: así se pueden compartir y se conservan al cambiar de periodo o al volver de una votación.
+  function montarCoincidencias(d, vots, co, par, div) {
+    const caja = document.getElementById('coincidencias');
+    const enfocar = ultimaVista !== d.c + 'mapa';  // al llegar por un enlace se va al detalle; al cambiar de periodo no se mueve la página
+    import('./coincidencias.js?v=20261228a').then(({ montar, cola, leerCola }) => {
+      if (!caja?.isConnected) return;
+      const inicial = leerCola(par, div, d.siglas.map((s) => s.sigla));
+      const selectores = [...document.querySelectorAll('.controles a.boton')], bases = selectores.map((a) => a.getAttribute('href'));
+      const poner = (p, m) => selectores.forEach((a, k) => a.setAttribute('href', bases[k] + cola(p, m)));
+      const actual = selectores.find((a) => a.getAttribute('aria-current') === 'true').getAttribute('href');
+      poner(inicial.par, inicial.min);
+      montar(caja, { c: d.c, d, vots, co, ...inicial, enfocar, alCambiar: (p, m) => { poner(p, m); history.replaceState(null, '', actual + cola(p, m)); },
+        esc, pct, ayuda, titulo, corto, legible, fecha, desenlace, cuenta, mayorias, coincidencias, nombreSigla, paginador, VOTO });
+    }).catch((err) => console.error(err));  // sin el módulo queda la matriz de siempre
+  }
+
+  async function mapa(c, wid, vistaCoord, par, div) {
     const d = await cargar(c);
     const ws = d.alianzas;
     const w = ws.find((x) => x.id === wid) || ws[0];
@@ -3750,7 +3818,7 @@
     const selector = ws.map((x) => `<a class="boton" href="${ruta(x.id, met, dims)}" aria-current="${x === w}">${x.etiqueta}</a>`).join('');
     const selMet = [['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, k, dims)}" aria-current="${k === met}">${t}</a>`).join('');
     const selDim = [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
-    if (w) despues.push(() => montarCoordenadas(d, w, met, dims, votosVentana(d, w)));
+    if (w) despues.push(() => { montarCoordenadas(d, w, met, dims, votosVentana(d, w)); montarCoincidencias(d, vots, co, par, div); });
     return `${w ? resumenAnalisis(d, w, vots, co) : ''}
       <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 10. Con menos de ${POCAS_VOTACIONES} el mapa lleva un aviso: las posiciones son menos estables.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
@@ -3765,7 +3833,7 @@
 
       ${titulo('h2', 'Bancadas: coincidencia y cohesión', '<p><b>Coincidencia</b> (celdas): porcentaje de las votaciones informativas del periodo en que la mayoría de una bancada votó igual que la mayoría de la otra. Más oscuro, más coincidencia.</p><p><b>Cohesión interna</b> (última columna): porcentaje de los votos de sus miembros que coincidieron con la mayoría de su bancada, en las mismas votaciones.</p><p>Las bancadas van de la más a la menos cohesionada.</p>', ' id="bancadas"')}
       <p class="meta">Cada celda: cuántas veces la mayoría de la bancada de la fila votó como la de la columna. Última columna: cuán unida votó cada bancada.</p>
-      ${co.matriz}` : '<p class="meta">Todavía no hay votaciones informativas suficientes.</p>'}
+      <div id="coincidencias">${co.matriz}</div>` : '<p class="meta">Todavía no hay votaciones informativas suficientes.</p>'}
       <p class="meta"><a href="#/${c}/parlamentarios">Ver la tabla de parlamentarios y bancadas</a> · <a href="#/${c}/asistencia">Asistencia</a>.</p>`;
   }
 
@@ -3792,11 +3860,11 @@
     cajaFrac.style.left = Math.max(8, Math.min(b.left, innerWidth - r.width - 8)) + 'px';
     cajaFrac.style.top = (b.bottom + 6 + r.height > innerHeight - 8 ? b.top - r.height - 6 : b.bottom + 6) + 'px';
   }
-  document.addEventListener('click', (ev) => { const el = ev.target.closest?.('[data-frac]'); if (el) abrirFrac(el); });
+  document.addEventListener('click', (ev) => { const el = ev.target.closest?.('[data-frac]'); if (el && !ev.defaultPrevented) abrirFrac(el); });
   const fracsDe = (tabla) => [...tabla.querySelectorAll('[data-frac]')];
   document.addEventListener('keydown', (ev) => {
     const el = ev.target;
-    if (!el.matches?.('[data-frac]') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (!el.matches?.('[data-frac]') || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); abrirFrac(el); return; }
     const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key] || [], tabla = el.closest('table');
     if (dx === undefined || !tabla) return;
@@ -3995,7 +4063,7 @@
       else if (sec === 'proyectos') html = await iniciativas(c, 'proyectos');
       else if (sec === 'mociones') html = await iniciativas(c, 'mociones');
       else if (sec === 'comisiones') html = await comisiones(c, arg, modo, extra);
-      else if (sec === 'analisis' || sec === 'mapa') html = await resumen(c, arg, modo);
+      else if (sec === 'analisis' || sec === 'mapa') html = await resumen(c, arg, modo, extra, extra2);
       else if (sec === 'visitas') html = await visitasVista(c, arg, modo);
       else html = noHay();
     } catch (err) {

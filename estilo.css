@@ -452,6 +452,15 @@ th.n .orden { flex-direction: row-reverse; }
 .estadisticas .botones { margin: 4px 0; }
 .estadisticas .leyenda { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 10px; font-size: .88rem; }
 .estadisticas .fila-barra b .meta { font-weight: normal; }
+.estadisticas .botones button:disabled { color: var(--gris); opacity: .55; cursor: default; }
+.estadisticas .barra.apilada { gap: 1px; }  /* separa colores vecinos parecidos, como los de dos bancadas */
+.est-tabla { margin-top: 12px; }
+.est-tabla > summary { cursor: pointer; color: var(--azul); font-weight: 600; padding: 4px 0; }
+.est-tabla .tabla { max-height: 70vh; overflow: auto; }
+.est-tabla thead th { position: sticky; top: 0; background: #fff; vertical-align: bottom; min-width: 76px; font-size: .82rem; white-space: normal; z-index: 1; }
+.est-tabla tbody th { text-align: left; font-weight: 500; min-width: 150px; position: sticky; left: 0; background: #fff; }
+.estadisticas .est-tabla .tabla thead th:first-child { left: 0; z-index: 3; min-width: 150px; }  /* la esquina, sobre la fila y la columna fijas */
+.estadisticas .est-tabla .tabla table { min-width: 0; }
 .estadisticas .fila-barra { grid-template-columns: minmax(160px, 260px) 1fr 170px; }
 .estadisticas .fila-barra b { white-space: nowrap; }
 @media (max-width: 600px) { .estadisticas .fila-barra { grid-template-columns: 1fr auto; } }

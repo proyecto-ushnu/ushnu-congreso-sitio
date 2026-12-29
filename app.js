@@ -1762,12 +1762,45 @@
       ${cuerpo}`;
   }
 
-  // Estadísticas de mociones o proyectos: agrupar por una variable y, si se quiere, desglosar cada barra por la
-  // clase o la etapa (barras apiladas), en cifras o en porcentaje de la barra.
+  // Estadísticas de mociones o proyectos: agrupar por una variable y, si se quiere, desglosar cada barra por otra
+  // cualquiera de las mismas (barras apiladas), en cifras o en porcentaje de la barra.
   // d.iniciativas[clase].filas: [tipo, estado, (proponente,) autores como índices de d.parlamentarios].
   const AGRUPAR = [['clase', 'Clase'], ['tipo', 'Tipo'], ['etapa', 'Etapa'], ['estado', 'Estado en el portal'], ['bancada', 'Bancada proponente'], ['parl', 'Parlamentario proponente']];
-  const DESGLOSAR = [['', 'Nada'], ['clase', 'Clase'], ['etapa', 'Etapa']];
   const PALETA = ['#1f2a68', '#d9a514', '#2e7d32', '#c62828', '#7a8cc8', '#9c27b0', '#5d4037', '#9e9e9e', '#26c6da', '#e07bb0'];
+  // Con muchas categorías (24 materias, 121 autores), color para las más frecuentes y un gris para el resto; la tabla las da todas.
+  const COLOR_RESTO = '#b8bcc8', PALETA_LIBRE = PALETA.filter((c) => c !== '#9e9e9e');
+  const PALETA_PROPONENTES = ['#1f2a68', '#9c27b0', '#5d4037', '#26c6da', '#e07bb0'];  // los que no son bancada: lejos de los colores oficiales
+  const PLURAL_RESTO = { materia: 'Las demás', bancada: 'Otros proponentes' };
+  // [cruce]
+  // Categorías de más a menos frecuentes. `siempre`: las que no se pliegan nunca (las bancadas).
+  function categorias(filas, a, max, resto, siempre = () => false) {
+    const n = new Map();
+    for (const f of filas) for (const c of new Set(a(f))) n.set(c, (n.get(c) || 0) + 1);
+    const todas = [...n.keys()].sort((p, q) => n.get(q) - n.get(p) || p.localeCompare(q, 'es'));
+    let sitio = max - todas.filter(siempre).length;
+    const ver = new Set(todas.filter((c) => siempre(c) || sitio-- > 0)), fuera = todas.filter((c) => !ver.has(c));
+    const alFinal = (c) => /^(Varias|Sin |Del periodo)/.test(c);
+    const nombre = fuera.length === 1 ? fuera[0] : `${resto} (${fuera.length})`;
+    return { todas, ver: [...ver].sort((p, q) => alFinal(p) - alFinal(q)), resto: fuera.length ? nombre : '', plegar: (c) => (ver.has(c) ? c : nombre) };
+  }
+  // Grupos con [nombre, iniciativas por categoría ya plegada, iniciativas, iniciativas por categoría sin plegar]. Una iniciativa con
+  // dos materias cuenta en las dos, pero una sola vez en el total del grupo y una sola vez en «Las demás».
+  function cruzar(filas, de, a, plegar) {
+    const grupos = new Map(), total = {};
+    for (const f of filas) {
+      const cs = [...new Set(a(f))], pleg = new Set(cs.map(plegar)), ks = new Set(de(f));
+      if (ks.size) for (const c of cs) total[c] = (total[c] || 0) + 1;
+      for (const k of ks) {
+        if (!grupos.has(k)) grupos.set(k, [k, {}, 0, {}]);
+        const g = grupos.get(k);
+        g[2] += 1;
+        for (const c of pleg) g[1][c] = (g[1][c] || 0) + 1;
+        for (const c of cs) g[3][c] = (g[3][c] || 0) + 1;
+      }
+    }
+    return { lista: [...grupos.values()], total };
+  }
+  // [/cruce]
   let nEst = 0;
   // mat: las materias de cada fila (materiasEstadisticas), o null si no hay; añade «Materia» y los filtros por materia y bancada.
   function estadisticas(d, clase, mat = null) {
@@ -1782,7 +1815,7 @@
       estado: (f) => legible(x.estados[f[1]]), etapa: (f) => etapas.get(f),
     };
     const orden = { clase: x.clases, etapa: x.etapas };
-    const estado = { agr: 'clase', des: '', pct: false, ord: '', mat: '', ban: '' };
+    const estado = { agr: 'clase', des: '', pct: false, ord: '', mat: '', ban: '', tabla: false };
     const MINIMO = 5;  // para ordenar por porcentaje: con menos iniciativas, un 100 % no dice nada
     const previos = new Map((x.ant || []).map(([k, quien]) => [x.filas[k], quien ? `Del periodo 2021-2026: ${quien}` : DEL_PERIODO_ANTERIOR]));
     const deBancada = (f, color = {}) => {
@@ -1793,11 +1826,11 @@
       if (bs.length === 1) color[k] = d.color[bs[0]];
       return k;
     };
-    // Claves de agrupación de una fila: una (tipo, estado, bancada…) o varias (cada materia o cada autor).
-    const claves = (f, color, enlace) => {
-      if (val[estado.agr]) return [val[estado.agr](f)];
-      if (estado.agr === 'bancada') return [deBancada(f, color)];
-      if (estado.agr === 'materia') return mat.de.get(f).length ? mat.de.get(f).map((k) => mat.nombres[k]) : ['Sin materia asignada'];
+    // Claves de una fila según `por`: una (tipo, estado, bancada…) o varias (cada materia o cada autor).
+    const claves = (f, por, color = {}, enlace = {}) => {
+      if (val[por]) return [val[por](f)];
+      if (por === 'bancada') return [deBancada(f, color)];
+      if (por === 'materia') return mat.de.get(f).length ? mat.de.get(f).map((k) => mat.nombres[k]) : ['Sin materia asignada'];
       return f[f.length - 1].map((i) => {
         const m = d.parlamentarios[i];
         color[m.nombre] = d.color[m.bancada]; enlace[m.nombre] = `#/${d.c}/p/${m.id}`;
@@ -1810,23 +1843,25 @@
       const pintar = () => {
         const sin = moc && caja.querySelector('[data-sin-saludo]').checked;
         const filas = x.filas.filter((f) => !(sin && saludo.has(f[0])) && (!estado.mat || mat.de.get(f).includes(estado.mat)) && (!estado.ban || deBancada(f) === estado.ban));
-        const des = estado.des && estado.des !== estado.agr ? estado.des : '';
-        const cats = des ? orden[des] : [''];
-        const grupos = new Map(), color = {}, enlace = {};
-        for (const f of filas) {
-          const sub = des ? val[des](f) : '';
-          for (const k of claves(f, color, enlace)) {
-            if (!grupos.has(k)) grupos.set(k, {});
-            const g = grupos.get(k); g[sub] = (g[sub] || 0) + 1;
-          }
-        }
-        const tot = (g) => Object.values(g).reduce((a, b) => a + b, 0);
-        let lista = [...grupos.entries()].map(([k, g]) => [k, g, tot(g)]);
+        const des = estado.des, color = {}, enlace = {}, colorDes = {};
+        // Quien no tiene autor parlamentario no se pierde al desglosar: va en su propia categoría.
+        const sub = (f) => { const s = des ? claves(f, des, colorDes) : ['']; return s.length ? s : [moc ? 'Sin autor identificado' : 'Sin autor parlamentario']; };
+        // Clase y etapa, en su orden. Las demás, por frecuencia en toda la cámara, para que al filtrar no cambien de color; los autores,
+        // entre lo filtrado, porque los más frecuentes de la cámara pueden no estar en la bancada elegida.
+        const K = des && !orden[des] ? categorias(des === 'parl' ? filas : x.filas, sub, des === 'bancada' ? 10 : 9, PLURAL_RESTO[des] || 'Los demás', (c) => des === 'bancada' && c in colorDes)
+          : { todas: orden[des] || [''], ver: orden[des] || [''], resto: '', plegar: (c) => c };
+        const { lista: cruzada, total } = cruzar(filas, (f) => claves(f, estado.agr, color, enlace), sub, K.plegar);
+        const cats = [...K.ver, ...(K.resto ? [K.resto] : [])];
+        const libres = K.ver.filter((c) => !colorDes[c]), paleta = des === 'bancada' ? PALETA_PROPONENTES : PALETA_LIBRE;
+        const colorCat = (c) => (orden[des] ? PALETA[cats.indexOf(c) % PALETA.length] : c === K.resto ? COLOR_RESTO : colorDes[c] || paleta[libres.indexOf(c) % paleta.length]);
+        const enFrase = (c) => (['bancada', 'parl'].includes(des) ? c : minuscula(c));
+        let lista = cruzada;
+        const sinGrupo = filas.filter((f) => !claves(f, estado.agr).length).length;
         const fijo = orden[estado.agr];
         // Criterios de orden: los de siempre y, con desglose, cantidad y porcentaje de cada categoría.
         const criterios = [...(fijo ? [['propio', 'Orden de la clasificación']] : []), ['total', 'Total, de mayor a menor'],
           ['total-asc', 'Total, de menor a mayor'], ['nombre', 'Nombre (A–Z)'],
-          ...cats.filter(Boolean).flatMap((c, i) => [[`n:${i}`, `Cantidad de «${minuscula(c)}»`], [`p:${i}`, `Porcentaje de «${minuscula(c)}»`]])];
+          ...cats.filter(Boolean).flatMap((c, i) => [[`n:${i}`, `Cantidad de «${enFrase(c)}»`], [`p:${i}`, `Porcentaje de «${enFrase(c)}»`]])];
         if (!criterios.some(([k]) => k === estado.ord)) estado.ord = fijo ? 'propio' : 'total';
         const sel = caja.querySelector('[data-ord]');
         sel.innerHTML = criterios.map(([k, t]) => `<option value="${k}"${k === estado.ord ? ' selected' : ''}>${esc(t)}</option>`).join('');
@@ -1842,17 +1877,19 @@
           p: (a, b) => cuota(b) - cuota(a) || porTotal(a, b),
         }[modo]);
         const max = { parl: 20, materia: Infinity }[estado.agr] || 14, top = lista.slice(0, max), resto = lista.slice(max);
-        // La cifra junto a la barra: la categoría por la que se ordena o, si no, la primera del desglose (por etapa, «En comisión», donde está la mayoría).
-        const destacada = cat || cats.find((k) => k === 'En comisión') || cats[0];
+        // La cifra junto a la barra: la categoría por la que se ordena o, si no, la primera del desglose (por etapa, «En comisión», donde está
+        // la mayoría). En los demás desgloses solo si se ordena por ella: ninguna bancada o materia se destaca sin que se pida.
+        const destacada = cat || (orden[des] ? cats.find((k) => k === 'En comisión') || cats[0] : '');
         const tope = Math.max(...top.map((r) => r[2]), 1);
-        const colorCat = (k) => PALETA[cats.indexOf(k) % PALETA.length];
         const barra = ([k, g, n]) => {
+          // El largo es el número de iniciativas; si una cuenta en varias categorías, los tramos se reparten ese largo.
+          const suma = Object.values(g).reduce((a, b) => a + b, 0), largo = estado.pct ? 100 : (100 * n) / tope;
           const segs = cats.filter((c) => g[c]).map((c) => {
-            const w = estado.pct ? (100 * g[c]) / n : (100 * g[c]) / tope;
+            const w = (largo * g[c]) / suma;
             const tip = des ? `${c}: ${g[c]} (${pct(g[c], n)})` : `${g[c]} de ${filas.length}`;
             return `<i style="width:${w.toFixed(2)}%;background:${des ? colorCat(c) : color[k] || 'var(--azul)'}" title="${esc(tip)}"></i>`;
           }).join('');
-          const primera = des ? ` <span class="meta">${pct(g[destacada] || 0, n)} ${esc(minuscula(destacada))}</span>` : '';
+          const primera = destacada ? ` <span class="meta">${pct(g[destacada] || 0, n)} ${orden[des] ? esc(enFrase(destacada)) : `<span class="punto" style="background:${colorCat(destacada)}" title="${esc(destacada)}"></span>`}</span>` : '';
           return `<div class="fila-barra">${enlace[k] ? `<a href="${enlace[k]}">${esc(k)}</a>` : `<span>${esc(k)}</span>`}<div class="barra ancha apilada">${segs}</div><b>${n}${primera}</b></div>`;
         };
         const notas = {
@@ -1863,23 +1900,44 @@
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado que da el portal (SPLEY), con sus palabras. A veces nombra lo mismo de dos maneras, y no dice qué pasó después en el Senado: para eso, «Etapa».',
           bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ` Sin autor parlamentario: el proponente que da el SPLEY.${previos.size ? ` «Del periodo 2021-2026»: los que Diputados sigue tramitando con otro número, por quien los presentó entonces.` : ''}`} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
           materia: AYUDA_MATERIAS.replace(/^<p>|<\/p>$/g, ''),
-          parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'} Se muestran los 20 primeros según el orden elegido.`,
+          parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'}`,
         };
-        const leyenda = des ? `<ul class="leyenda">${cats.map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
+        const leyenda = des ? `<ul class="leyenda">${cats.filter((c) => lista.some((r) => r[1][c])).map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
         // A la vista, la cifra; lo que explica cómo se cuenta, en el «?» de al lado.
-        const explica = ayuda([`<p>${notas[estado.agr]}</p>`, des ? `<p><b>Colores</b>: ${notas[des].replace(/^(Clase|Etapa): /, '')}</p>` : '',
-          estado.pct ? '<p>En porcentaje, cada barra suma 100 %.</p>' : '',
+        const explica = ayuda([`<p>${notas[estado.agr]}${estado.agr === 'parl' ? ' Las barras muestran los 20 primeros según el orden elegido.' : ''}</p>`, des ? `<p><b>Colores</b>: ${notas[des].replace(/^(Clase|Etapa): /, '')}</p>` : '',
+          K.resto ? `<p>Llevan color ${des === 'bancada' ? 'las bancadas y los proponentes más frecuentes' : 'las categorías más frecuentes'}; el resto va junto, en gris. «Ver la tabla completa» las da una por una.</p>` : '',
+          des === 'materia' || des === 'parl' ? `<p>${moc ? 'Una moción' : 'Un proyecto'} puede tener ${des === 'materia' ? 'varias materias' : 'varios autores'} y cuenta en cada ${des === 'materia' ? 'una' : 'uno'}: los porcentajes pueden sumar más de 100 %. El largo de la barra es el número de ${moc ? 'mociones' : 'proyectos'}, y los colores se lo reparten.</p>`
+            : estado.pct ? '<p>En porcentaje, cada barra suma 100 %.</p>' : '',
           modo === 'p' ? `<p>Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO} ${moc ? 'mociones' : 'proyectos'}: con menos, un 100 % no dice nada.</p>` : '',
           moc && sin ? '<p>Sin las de saludo.</p>' : ''].join(''), 'Cómo se cuenta');
-        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString(NUM)} ${estado.mat || estado.ban ? `de ${x.filas.length.toLocaleString(NUM)} ` : ''}${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''} ${explica.b}</p>${explica.c}${estado.agr === 'materia' || estado.mat ? `<p class="meta">${AVISO_MATERIAS}</p>` : ''}
+        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString(NUM)} ${estado.mat || estado.ban ? `de ${x.filas.length.toLocaleString(NUM)} ` : ''}${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''} ${explica.b}</p>${explica.c}${[estado.agr, des].includes('materia') || estado.mat ? `<p class="meta">${AVISO_MATERIAS}</p>` : ''}
           ${leyenda}<div class="barras">${top.map(barra).join('')}
-          ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}</div>`;
+          ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}${sinGrupo ? `<p class="meta">No aparecen aquí ${sinGrupo.toLocaleString(NUM)} ${moc ? 'sin autor identificado' : 'sin autor parlamentario'}.</p>` : ''}</div>
+          ${des ? `<details class="est-tabla"${estado.tabla ? ' open' : ''}><summary>Ver la tabla completa</summary><div></div></details>` : ''}`;
+        // La tabla completa: todos los grupos y todas las categorías, sin plegar. En filas, lo que tenga más elementos.
+        const det = caja.querySelector('.est-tabla');
+        const tabla = () => {
+          const cs = K.todas.filter((c) => total[c]), porCat = cs.length > lista.length, celda = (r, c) => (r[3][c] || 0).toLocaleString(NUM);
+          const filasT = porCat ? cs.map((c) => [c, total[c], lista.map((r) => celda(r, c))]) : lista.map((r) => [r[0], r[2], cs.map((c) => celda(r, c))]);
+          const nombreDe = (k) => mat && k === 'materia' ? 'Materia' : AGRUPAR.find(([a]) => a === k)[1];
+          det.lastElementChild.innerHTML = `<div class="tabla"><table><thead><tr><th>${nombreDe(porCat ? des : estado.agr)}</th><th class="n">Total</th>${(porCat ? lista.map((r) => r[0]) : cs).map((c) => `<th class="n">${esc(c)}</th>`).join('')}</tr></thead>
+            <tbody>${filasT.map(([k, n, xs]) => `<tr><th scope="row">${esc(k)}</th><td class="n"><b>${n.toLocaleString(NUM)}</b></td>${xs.map((v) => `<td class="n">${v === '0' ? '<span class="meta">0</span>' : v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        };
+        det?.addEventListener('toggle', () => { estado.tabla = det.open; if (det.open && !det.lastElementChild.innerHTML) tabla(); });
         caja.querySelectorAll('[data-agr]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.agr === estado.agr));
-        caja.querySelectorAll('[data-des]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.des === estado.des));
+        caja.querySelectorAll('[data-des]').forEach((b) => {
+          b.setAttribute('aria-pressed', b.dataset.des === estado.des);
+          b.disabled = b.dataset.des === estado.agr;  // desglosar por lo mismo que agrupa no dice nada
+        });
         caja.querySelectorAll('[data-pct]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pct === '1') === String(estado.pct)));
       };
-      caja.querySelectorAll('[data-agr]').forEach((b) => b.addEventListener('click', () => { estado.agr = b.dataset.agr; pintar(); }));
-      caja.querySelectorAll('[data-des]').forEach((b) => b.addEventListener('click', () => { estado.des = b.dataset.des; pintar(); }));
+      // «Cantidad de…» y «Porcentaje de…» son de un desglose concreto: con otro, se vuelve al orden de partida.
+      const cambiar = (cosas) => { Object.assign(estado, cosas); if (/^[np]:/.test(estado.ord)) estado.ord = ''; pintar(); };
+      caja.querySelectorAll('[data-agr]').forEach((b) => b.addEventListener('click', () => {
+        if (estado.des === b.dataset.agr) estado.des = estado.agr;  // agrupar por lo que desglosaba: se intercambian
+        cambiar({ agr: b.dataset.agr });
+      }));
+      caja.querySelectorAll('[data-des]').forEach((b) => b.addEventListener('click', () => cambiar({ des: b.dataset.des })));
       caja.querySelectorAll('[data-pct]').forEach((b) => b.addEventListener('click', () => { estado.pct = b.dataset.pct === '1'; pintar(); }));
       caja.querySelector('[data-sin-saludo]')?.addEventListener('change', pintar);
       caja.querySelector('[data-ord]').addEventListener('change', (ev) => { estado.ord = ev.target.value; pintar(); });
@@ -1891,9 +1949,10 @@
     const az = (a, b) => a.localeCompare(b, 'es');
     // Bancadas por nombre y, al final, «Varias bancadas» y los proponentes que no son parlamentarios.
     const bancadas = mat ? [...new Set(x.filas.map((f) => deBancada(f)))].sort((a, b) => /^(Varias|Sin autor|Vienen|Del periodo)/.test(a) - /^(Varias|Sin autor|Vienen|Del periodo)/.test(b) || az(a, b)) : [];
+    const variables = mat ? [AGRUPAR[0], ['materia', 'Materia'], ...AGRUPAR.slice(1)] : AGRUPAR;
     return `<div class="estadisticas" id="${id}">
-      <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', mat ? [AGRUPAR[0], ['materia', 'Materia'], ...AGRUPAR.slice(1)] : AGRUPAR, 'Agrupar por')}</div>
-      <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', DESGLOSAR, 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
+      <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', variables, 'Agrupar por')}</div>
+      <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', [['', 'Nada'], ...variables], 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
       ${moc && saludo.size ? '<label class="meta"><input type="checkbox" data-sin-saludo> Sin las de saludo</label>' : ''}</div>
       <div class="botones-fila">${mat ? `${lista('mat', 'Solo la materia', 'Todas', Object.entries(mat.nombres).sort((a, b) => az(a[1], b[1])))}${lista('ban', 'Solo la bancada', 'Todas', bancadas.map((b) => [b, b]))}` : ''}<label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
   }

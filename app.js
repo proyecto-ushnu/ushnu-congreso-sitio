@@ -1536,7 +1536,7 @@
         meta: `${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}` };
     } else {
       const L = await cargarProyectos(c), p = [...L.proyectos, ...(L.congreso || [])].find((q) => q[0] === id);
-      if (p) x = { n: p[1], titulo: legible(p[5]), estado: `Etapa: <b>${esc(dondeEsta(p[10], L.etapas))}</b> · Estado en el portal: «${esc(legible(p[3]))}»`, url: H.pl[id]?.url || SPLEY[c], vs: p[7], meta: `${quienPropone(p)}${firmanAhora(p)}`, ant: avisoAnterior(H.pl[id]?.ant, p) };
+      if (p) x = { n: p[1], titulo: legible(p[5]), estado: `Etapa: <b>${esc(dondeEsta(p[10], L.etapas))}</b> · Estado en el portal: «${esc(legible(p[3]))}»`, url: H.pl[id]?.url || SPLEY[c], vs: p[7], meta: `${quienPropone(p)}${firmanAhora(p)}`, ant: avisoAnterior(H.pl[id]?.ant, p), coms: comisionesFicha(c, p[11]) };
     }
     if (!x) return noHay();
     const t = tramite(H, tipo, id), nombre = moc ? 'Moción' : 'Proyecto';
@@ -1554,6 +1554,7 @@
       ${moc ? '' : materiasFicha(M, id, c)}
       ${titulo('h2', 'Trámite', AYUDA_TRAMITE)}
       ${t ? `${datosTramite(t)}${barraTramite(t)}${historialTramite(tipo, t)}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
+      ${x.coms || ''}
       ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}. <a href="#/entre-camaras/${esc(id)}">Ver su recorrido entre las dos cámaras</a>.</p>` : ''}
       ${t?.x.junto ? `<p>Se aprobó en un solo texto con el <a href="${enlaceIni('pl', t.x.junto)}">proyecto ${numIni(t.x.junto)}</a> y se remitieron con el mismo oficio.</p>` : ''}
       ${conj.length ? `<p>Dictamen conjunto con ${conj.length > 1 ? 'los proyectos' : 'el proyecto'} ${enlaces(conj)}.</p>` : ''}
@@ -1693,36 +1694,48 @@
   const celdaEtapa = ([e, x], nombres) => `${esc(nombres[e] || nombres.otro)}${x ? `<br><span class="meta">${esc(x)}</span>` : ''}`;
   const minuscula = (s) => s.slice(0, 1).toLowerCase() + s.slice(1);  // «En el Senado» → «en el Senado»
   const AYUDA_ETAPA = '<b>Etapa</b>: dónde está hoy cada proyecto. Agrupa los estados del portal, que a veces nombra lo mismo de dos maneras. Los que Diputados aprobó y envió siguen en el portal como «remitidos al Senado» aunque ya sean ley: aquí figura lo que pasó después, según su expediente del Senado. «Con autógrafa»: el texto final ya aprobado, que espera su promulgación o su publicación. «Publicado»: en el diario oficial El Peruano, como ley o como resolución legislativa.';
+  // Comisiones de un proyecto, p[11]: [nombre, id si tiene página, cómo llegó, [[fecha, qué pasó en ella]]] (hitos.asignaciones en Python).
+  const AYUDA_ENVIOS = '<b>Comisiones</b>: aquellas a las que se envió cada proyecto, según su expediente. El primer envío puede ir a una o a dos a la vez; en ese caso el portal no dice cuál es la principal. Después, la Junta de Portavoces puede sumar una segunda comisión o pasarlo a otra si la primera se inhibe, y el Pleno puede devolverlo o mandarlo a otra. Un proyecto con dos comisiones cuenta en las dos.';
+  const enlaceComision = (c, n, id) => (id ? `<a href="#/${c}/comisiones/${id}">${esc(n)}</a>` : esc(n));
+  // «Primer envío, 25 nov · Dictamen, 10 dic»
+  const movimientos = (ms) => ms.map(([f, t]) => `${esc(t)}, ${fechaCorta(f)}`).join(' · ');
+  const comisionesFila = (p) => (p[11].length ? `${p[11].length > 1 ? 'Comisiones' : 'Comisión'}: ${p[11].map(([n, , via]) => `${esc(n)}${via === 'inicio' ? '' : ' (envío posterior)'}`).join('; ')}` : '');
+  const comisionesFicha = (c, xs) => (xs.length ? `<h3>${xs.length > 1 ? 'Comisiones' : 'Comisión'}</h3><ul class="lista">${xs.map(([n, id, , ms]) => `<li>${enlaceComision(c, n, id)}<br><span class="meta">${movimientos(ms)}</span></li>`).join('')}</ul>` : '');
   const cargarProyectos = async (c) => listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
   async function contenidoProyectos(c, q0 = '', m0 = '') {
     const [d, L, M] = await Promise.all([cargar(c), cargarProyectos(c), cargarMaterias()]);
     const opciones = M ? opcionesMateria(M, L.proyectos.map((p) => p[0])) : [], a = ayuda(AYUDA_MATERIAS, 'Cómo se asignan las materias');
     const cuantos = {};
     for (const p of L.proyectos) cuantos[p[10][0]] = (cuantos[p[10][0]] || 0) + 1;
+    const deCom = new Map();
+    for (const p of L.proyectos) for (const [n] of p[11].length ? p[11] : [['']]) deCom.set(n, (deCom.get(n) || 0) + 1);
+    const coms = [...deCom.keys()].filter(Boolean).sort((x, y) => x.localeCompare(y, 'es'));
     despues.push(() => {
-      const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), mat = document.getElementById('proy-mat'), per = document.getElementById('proy-per'), caja = document.getElementById('proy-lista'), nav = document.getElementById('proy-paginas');
+      const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), mat = document.getElementById('proy-mat'), per = document.getElementById('proy-per'), com = document.getElementById('proy-com'), caja = document.getElementById('proy-lista'), nav = document.getElementById('proy-paginas');
       const pag = paginador(nav, 10);
       if (q0) q.value = q0;
       const pintar = () => {
-        const t = norm(q.value.trim()), e = est.value, m = mat?.value || '', o = per?.value || '';
-        const hall = L.proyectos.filter((p) => (!o || (o === '1') === !!p[9]) && (!e || p[10][0] === e) && (!m || tieneMateria(M, p[0], m)) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${autorOriginal(p) || p[4]}`).includes(t)));
+        const t = norm(q.value.trim()), e = est.value, m = mat?.value || '', o = per?.value || '', k = com.value;
+        const hall = L.proyectos.filter((p) => (!o || (o === '1') === !!p[9]) && (!e || p[10][0] === e) && (!k || (k === '-' ? !p[11].length : p[11].some((x) => x[0] === k))) && (!m || tieneMateria(M, p[0], m)) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${autorOriginal(p) || p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Etapa</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a>${materiasFila(M, p[0]) || '<br>'}<span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${quienPropone(p)}${firmanAhora(p, 160)}</span></td><td>${celdaEtapa(p[10], L.etapas)}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Etapa</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a>${materiasFila(M, p[0]) || '<br>'}<span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${quienPropone(p)}${firmanAhora(p, 160)}${p[11].length ? `<br>${comisionesFila(p)}` : ''}</span></td><td>${celdaEtapa(p[10], L.etapas)}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
-      q.addEventListener('input', pintar); est.addEventListener('change', pintar); mat?.addEventListener('change', pintar); per?.addEventListener('change', pintar); pintar();
+      q.addEventListener('input', pintar); est.addEventListener('change', pintar); mat?.addEventListener('change', pintar); per?.addEventListener('change', pintar); com.addEventListener('change', pintar); pintar();
     });
     const previos = L.proyectos.filter((p) => p[9]).length;
     return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString(NUM)})</span>`,
       `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. Al abrir un proyecto se ven los hitos de su trámite.</p>
        <p><b>Título</b>: el de la propuesta original. «Con texto sustitutorio» avisa de que el dictamen o el Pleno lo cambiaron por otro: el contenido puede ser distinto.</p>
        <p>${AYUDA_ETAPA}</p>
+       <p>${AYUDA_ENVIOS}</p>
        ${previos ? '<p><b>Vienen del periodo 2021-2026</b>: proyectos del Congreso anterior que la Cámara de Diputados sigue tramitando con otro número y otra fecha. La mayoría son leyes que la Presidencia devolvió con observaciones: el Reglamento del Congreso manda tramitarlas como iniciativas nuevas y el portal las pone a nombre del Poder Ejecutivo. Aquí figura quién presentó cada uno, según su expediente original.</p>' : ''}
        ${M ? '<p><b>Materias</b>: de qué trata cada proyecto, según su título. Las asigna un programa; el «?» junto al filtro explica cómo y cuánto acierta.</p>' : ''}
        <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
       <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
       <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">
         <select id="proy-est" aria-label="Etapa"><option value="">Todas las etapas</option>${Object.keys(L.etapas).filter((e) => cuantos[e]).map((e) => `<option value="${e}">${esc(L.etapas[e])} (${cuantos[e].toLocaleString(NUM)})</option>`).join('')}</select>
+        <select id="proy-com" aria-label="Comisión"><option value="">Todas las comisiones</option>${coms.map((n) => `<option value="${esc(n)}">${esc(n)} (${deCom.get(n).toLocaleString(NUM)})</option>`).join('')}${deCom.has('') ? `<option value="-">Sin comisión asignada (${deCom.get('').toLocaleString(NUM)})</option>` : ''}</select>
         ${previos ? `<select id="proy-per" aria-label="Periodo en que se presentó"><option value="">Nuevos y del periodo anterior</option><option value="0">Nuevos de este periodo (${(L.proyectos.length - previos).toLocaleString(NUM)})</option><option value="1">Vienen del periodo 2021-2026 (${previos.toLocaleString(NUM)})</option></select>` : ''}
         ${M ? `<select id="proy-mat" aria-label="Materia"><option value="">Todas las materias</option>${opciones.map(([k, t, n]) => `<option value="${k}"${k === m0 ? ' selected' : ''}>${esc(t)} (${n.toLocaleString(NUM)})</option>`).join('')}</select>` : ''}</div>
       ${M ? `<p class="meta">${AVISO_MATERIAS} ${a.b}</p>${a.c}` : ''}
@@ -1765,12 +1778,14 @@
   // Estadísticas de mociones o proyectos: agrupar por una variable y, si se quiere, desglosar cada barra por otra
   // cualquiera de las mismas (barras apiladas), en cifras o en porcentaje de la barra.
   // d.iniciativas[clase].filas: [tipo, estado, (proponente,) autores como índices de d.parlamentarios].
-  const AGRUPAR = [['clase', 'Clase'], ['tipo', 'Tipo'], ['etapa', 'Etapa'], ['estado', 'Estado en el portal'], ['bancada', 'Bancada proponente'], ['parl', 'Parlamentario proponente']];
+  const AGRUPAR = [['clase', 'Clase'], ['tipo', 'Tipo'], ['etapa', 'Etapa'], ['comision', 'Comisión'], ['estado', 'Estado en el portal'], ['bancada', 'Bancada proponente'], ['parl', 'Parlamentario proponente']];
   const PALETA = ['#1f2a68', '#d9a514', '#2e7d32', '#c62828', '#7a8cc8', '#9c27b0', '#5d4037', '#9e9e9e', '#26c6da', '#e07bb0'];
   // Con muchas categorías (24 materias, 121 autores), color para las más frecuentes y un gris para el resto; la tabla las da todas.
   const COLOR_RESTO = '#b8bcc8', PALETA_LIBRE = PALETA.filter((c) => c !== '#9e9e9e');
   const PALETA_PROPONENTES = ['#1f2a68', '#9c27b0', '#5d4037', '#26c6da', '#e07bb0'];  // los que no son bancada: lejos de los colores oficiales
-  const PLURAL_RESTO = { materia: 'Las demás', bancada: 'Otros proponentes' };
+  const PLURAL_RESTO = { materia: 'Las demás', comision: 'Las demás', bancada: 'Otros proponentes' };
+  // Un proyecto puede tener varias de estas y cuenta en cada una.
+  const VARIAS = { materia: ['varias materias', 'una'], comision: ['más de una comisión', 'una'], parl: ['varios autores', 'uno'] };
   // [cruce]
   // Categorías de más a menos frecuentes. `siempre`: las que no se pliegan nunca (las bancadas).
   function categorias(filas, a, max, resto, siempre = () => false) {
@@ -1810,6 +1825,7 @@
     const saludo = new Set(x.tipos.map((t, k) => (/saludo/i.test(t) ? k : -1)).filter((k) => k >= 0));
     // En los proyectos la etapa va por fila (la de quien siguió en el Senado es la de allí); en las mociones la da el estado.
     const etapas = new Map(x.filas.map((f, i) => [f, x.etapas[x.etapa_fila ? x.etapa_fila[i] : x.etapa_estado[f[1]]]]));
+    const comsDe = new Map(x.filas.map((f, i) => [f, (x.com_fila?.[i] || []).map((k) => x.comisiones[k])]));
     const val = {
       tipo: (f) => x.tipos[f[0]], clase: (f) => x.clases[x.clase_tipo[f[0]]],
       estado: (f) => legible(x.estados[f[1]]), etapa: (f) => etapas.get(f),
@@ -1831,6 +1847,7 @@
       if (val[por]) return [val[por](f)];
       if (por === 'bancada') return [deBancada(f, color)];
       if (por === 'materia') return mat.de.get(f).length ? mat.de.get(f).map((k) => mat.nombres[k]) : ['Sin materia asignada'];
+      if (por === 'comision') return comsDe.get(f).length ? comsDe.get(f).map(([n, k]) => { if (k) enlace[n] = `#/${d.c}/comisiones/${k}`; return n; }) : ['Sin comisión asignada'];
       return f[f.length - 1].map((i) => {
         const m = d.parlamentarios[i];
         color[m.nombre] = d.color[m.bancada]; enlace[m.nombre] = `#/${d.c}/p/${m.id}`;
@@ -1854,7 +1871,7 @@
         const cats = [...K.ver, ...(K.resto ? [K.resto] : [])];
         const libres = K.ver.filter((c) => !colorDes[c]), paleta = des === 'bancada' ? PALETA_PROPONENTES : PALETA_LIBRE;
         const colorCat = (c) => (orden[des] ? PALETA[cats.indexOf(c) % PALETA.length] : c === K.resto ? COLOR_RESTO : colorDes[c] || paleta[libres.indexOf(c) % paleta.length]);
-        const enFrase = (c) => (['bancada', 'parl'].includes(des) ? c : minuscula(c));
+        const enFrase = (c) => (['bancada', 'parl', 'comision'].includes(des) ? c : minuscula(c));
         let lista = cruzada;
         const sinGrupo = filas.filter((f) => !claves(f, estado.agr).length).length;
         const fijo = orden[estado.agr];
@@ -1876,7 +1893,7 @@
           n: (a, b) => (b[1][cat] || 0) - (a[1][cat] || 0) || porTotal(a, b),
           p: (a, b) => cuota(b) - cuota(a) || porTotal(a, b),
         }[modo]);
-        const max = { parl: 20, materia: Infinity }[estado.agr] || 14, top = lista.slice(0, max), resto = lista.slice(max);
+        const max = { parl: 20, materia: Infinity, comision: Infinity }[estado.agr] || 14, top = lista.slice(0, max), resto = lista.slice(max);
         // La cifra junto a la barra: la categoría por la que se ordena o, si no, la primera del desglose (por etapa, «En comisión», donde está
         // la mayoría). En los demás desgloses solo si se ordena por ella: ninguna bancada o materia se destaca sin que se pida.
         const destacada = cat || (orden[des] ? cats.find((k) => k === 'En comisión') || cats[0] : '');
@@ -1900,13 +1917,14 @@
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado que da el portal (SPLEY), con sus palabras. A veces nombra lo mismo de dos maneras, y no dice qué pasó después en el Senado: para eso, «Etapa».',
           bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ` Sin autor parlamentario: el proponente que da el SPLEY.${previos.size ? ` «Del periodo 2021-2026»: los que Diputados sigue tramitando con otro número, por quien los presentó entonces.` : ''}`} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
           materia: AYUDA_MATERIAS.replace(/^<p>|<\/p>$/g, ''),
+          comision: `${AYUDA_ENVIOS.replace(/<\/?b>/g, '')} «Sin comisión asignada»: los que esperan ese paso y los que terminaron sin él, como los archivados de plano.`,
           parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'}`,
         };
         const leyenda = des ? `<ul class="leyenda">${cats.filter((c) => lista.some((r) => r[1][c])).map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
         // A la vista, la cifra; lo que explica cómo se cuenta, en el «?» de al lado.
-        const explica = ayuda([`<p>${notas[estado.agr]}${estado.agr === 'parl' ? ' Las barras muestran los 20 primeros según el orden elegido.' : ''}</p>`, des ? `<p><b>Colores</b>: ${notas[des].replace(/^(Clase|Etapa): /, '')}</p>` : '',
+        const explica = ayuda([`<p>${notas[estado.agr]}${estado.agr === 'parl' ? ' Las barras muestran los 20 primeros según el orden elegido.' : ''}</p>`, des ? `<p><b>Colores</b>: ${notas[des].replace(/^(Clase|Etapa|Comisiones): /, '')}</p>` : '',
           K.resto ? `<p>Llevan color ${des === 'bancada' ? 'las bancadas y los proponentes más frecuentes' : 'las categorías más frecuentes'}; el resto va junto, en gris. «Ver la tabla completa» las da una por una.</p>` : '',
-          des === 'materia' || des === 'parl' ? `<p>${moc ? 'Una moción' : 'Un proyecto'} puede tener ${des === 'materia' ? 'varias materias' : 'varios autores'} y cuenta en cada ${des === 'materia' ? 'una' : 'uno'}: los porcentajes pueden sumar más de 100 %. El largo de la barra es el número de ${moc ? 'mociones' : 'proyectos'}, y los colores se lo reparten.</p>`
+          VARIAS[des] ? `<p>${moc ? 'Una moción' : 'Un proyecto'} puede tener ${VARIAS[des][0]} y cuenta en cada ${VARIAS[des][1]}: los porcentajes pueden sumar más de 100 %. El largo de la barra es el número de ${moc ? 'mociones' : 'proyectos'}, y los colores se lo reparten.</p>`
             : estado.pct ? '<p>En porcentaje, cada barra suma 100 %.</p>' : '',
           modo === 'p' ? `<p>Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO} ${moc ? 'mociones' : 'proyectos'}: con menos, un 100 % no dice nada.</p>` : '',
           moc && sin ? '<p>Sin las de saludo.</p>' : ''].join(''), 'Cómo se cuenta');
@@ -1919,7 +1937,7 @@
         const tabla = () => {
           const cs = K.todas.filter((c) => total[c]), porCat = cs.length > lista.length, celda = (r, c) => (r[3][c] || 0).toLocaleString(NUM);
           const filasT = porCat ? cs.map((c) => [c, total[c], lista.map((r) => celda(r, c))]) : lista.map((r) => [r[0], r[2], cs.map((c) => celda(r, c))]);
-          const nombreDe = (k) => mat && k === 'materia' ? 'Materia' : AGRUPAR.find(([a]) => a === k)[1];
+          const nombreDe = (k) => variables.find(([a]) => a === k)[1];
           det.lastElementChild.innerHTML = `<div class="tabla"><table><thead><tr><th>${nombreDe(porCat ? des : estado.agr)}</th><th class="n">Total</th>${(porCat ? lista.map((r) => r[0]) : cs).map((c) => `<th class="n">${esc(c)}</th>`).join('')}</tr></thead>
             <tbody>${filasT.map(([k, n, xs]) => `<tr><th scope="row">${esc(k)}</th><td class="n"><b>${n.toLocaleString(NUM)}</b></td>${xs.map((v) => `<td class="n">${v === '0' ? '<span class="meta">0</span>' : v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
         };
@@ -1949,7 +1967,8 @@
     const az = (a, b) => a.localeCompare(b, 'es');
     // Bancadas por nombre y, al final, «Varias bancadas» y los proponentes que no son parlamentarios.
     const bancadas = mat ? [...new Set(x.filas.map((f) => deBancada(f)))].sort((a, b) => /^(Varias|Sin autor|Vienen|Del periodo)/.test(a) - /^(Varias|Sin autor|Vienen|Del periodo)/.test(b) || az(a, b)) : [];
-    const variables = mat ? [AGRUPAR[0], ['materia', 'Materia'], ...AGRUPAR.slice(1)] : AGRUPAR;
+    const variables = AGRUPAR.filter(([k]) => k !== 'comision' || x.com_fila);  // las mociones no van a comisión
+    if (mat) variables.splice(1, 0, ['materia', 'Materia']);
     return `<div class="estadisticas" id="${id}">
       <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', variables, 'Agrupar por')}</div>
       <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', [['', 'Nada'], ...variables], 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
@@ -2358,28 +2377,32 @@
   function listaProyectosComision(c, com, nombres) {
     const xs = com.proyectos_lista || [];
     const etq = `Proyectos asignados a la comisión <span class="meta">(${xs.length.toLocaleString(NUM)})</span>`;
-    const ayuda = `<p>Proyectos cuyo trámite en el SPLEY registra esta comisión (asignación, dictamen o paso por ella). Un proyecto que pasó por varias comisiones aparece en cada una.</p><p>${AYUDA_ETAPA}</p>`;
+    const ayuda = `<p>Proyectos cuyo expediente en el SPLEY nombra esta comisión. «En esta comisión» dice cómo llegó cada uno y qué hizo ella: su dictamen, si se inhibió o si se lo devolvieron. La fecha es la del registro en el portal.</p><p>${AYUDA_ENVIOS}</p><p>${AYUDA_ETAPA}</p>`;
     if (!xs.length) return `${titulo('h2', etq, ayuda)}<p class="meta">Todavía no hay proyectos asignados a esta comisión en los expedientes del SPLEY leídos.</p>`;
     const fila = (p) => {
-      const [id, numero, fecha, sit, tit] = p;
-      return `<tr><td class="n"><a href="${enlaceIni('pl', id)}">${numero}</a></td><td>${fecha ? fechaCorta(fecha) : '—'}</td><td><a href="${enlaceIni('pl', id)}">${esc(corto(legible(tit), 260))}</a></td><td>${celdaEtapa(sit, nombres)}</td></tr>`;
+      const [id, numero, fecha, sit, tit, , ms, otras] = p;
+      return `<tr><td class="n"><a href="${enlaceIni('pl', id)}">${numero}</a></td><td>${fecha ? fechaCorta(fecha) : '—'}</td><td><a href="${enlaceIni('pl', id)}">${esc(corto(legible(tit), 260))}</a>${otras.length ? `<br><span class="meta">También en: ${otras.map(([n]) => esc(n)).join('; ')}</span>` : ''}</td><td>${ms.map(([f, t]) => `${esc(t)}<br><span class="meta">${fechaCorta(f)}</span>`).join('<br>')}</td><td>${celdaEtapa(sit, nombres)}</td></tr>`;
     };
+    const iniciales = xs.filter((p) => p[5] === 'inicio'), aLaVez = iniciales.filter((p) => p[7].some(([, v]) => v === 'inicio')).length, luego = xs.length - iniciales.length;
+    const num = (n) => n.toLocaleString(NUM);
+    const resumen = `<p>${num(iniciales.length)} ${iniciales.length === 1 ? 'llegó' : 'llegaron'} en el primer envío${aLaVez ? ` (${num(aLaVez)} a la vez que a otra comisión)` : ''} y ${luego ? `${num(luego)} en un envío posterior` : 'ninguno en un envío posterior'}.</p>`;
     despues.push(() => {
-      const q = document.getElementById('com-proy-q'), caja = document.getElementById('com-proy-lista'), nav = document.getElementById('com-proy-paginas');
+      const q = document.getElementById('com-proy-q'), env = document.getElementById('com-proy-env'), caja = document.getElementById('com-proy-lista'), nav = document.getElementById('com-proy-paginas');
       if (!q || !caja || !nav) return;
       const pag = paginador(nav, 10);
       const pintar = () => {
         const t = norm(q.value.trim());
-        const hall = xs.filter((p) => !t || norm(`${p[1]} ${p[2]} ${dondeEsta(p[3], nombres)} ${p[4]}`).includes(t));
+        const hall = xs.filter((p) => (!env?.value || (env.value === '1') === (p[5] === 'inicio')) && (!t || norm(`${p[1]} ${p[2]} ${dondeEsta(p[3], nombres)} ${p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length.toLocaleString(NUM)} de ${xs.length.toLocaleString(NUM)} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Etapa</th></tr></thead><tbody>${hall.map(fila).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>En esta comisión</th><th>Etapa</th></tr></thead><tbody>${hall.map(fila).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
-      q.addEventListener('input', pintar);
+      q.addEventListener('input', pintar); env?.addEventListener('change', pintar);
       pintar();
     });
-    return `${titulo('h2', etq, ayuda)}
-      <div class="filtros"><input type="search" id="com-proy-q" placeholder="Buscar por número, título o etapa" aria-label="Buscar proyectos asignados a la comisión"></div>
+    return `${titulo('h2', etq, ayuda)}${resumen}
+      <div class="filtros"><input type="search" id="com-proy-q" placeholder="Buscar por número, título o etapa" aria-label="Buscar proyectos asignados a la comisión">
+        ${luego ? `<select id="com-proy-env" aria-label="Cómo llegó"><option value="">Todos los envíos</option><option value="1">Primer envío (${num(iniciales.length)})</option><option value="0">Envío posterior (${num(luego)})</option></select>` : ''}</div>
       <div id="com-proy-lista"></div>
       <nav class="paginas" id="com-proy-paginas" aria-label="Páginas de proyectos asignados a la comisión"></nav>`;
   }

@@ -161,6 +161,7 @@ table { border-collapse: collapse; width: 100%; background: #fff; font-size: .93
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--linea); vertical-align: top; }
 th { font-weight: 600; color: var(--gris); font-size: .85rem; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.n a { white-space: nowrap; }  /* un número de proyecto no se parte en dos líneas */
 .tabla { overflow-x: auto; border: 1px solid var(--linea); border-radius: var(--radio-md); }
 .lista { list-style: none; padding: 0; margin: 0; }
 .lista li { padding: 10px 0; border-bottom: 1px solid var(--linea); }

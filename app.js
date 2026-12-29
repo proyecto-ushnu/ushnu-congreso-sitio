@@ -1520,7 +1520,7 @@
     firmantes: (m) => firmantesMocion(c, m), titulo, paginador, portalMociones: PORTAL_MOCIONES,
   });
   async function iniciativa(c, tipo, id) {
-    const [d, H] = await Promise.all([cargar(c), cargarHitos()]);
+    const [d, H, M] = await Promise.all([cargar(c), cargarHitos(), tipo === 'moc' ? null : cargarMaterias()]);
     const moc = tipo === 'moc';
     let x;
     if (moc) {
@@ -1546,6 +1546,7 @@
       <p class="antetitulo">${nombre} ${esc(id)}${/-CR$/.test(id) ? ' · presentado al Congreso en conjunto' : ''}</p>
       <h1 class="asunto">${esc(x.titulo)}</h1>
       ${t?.x.tx?.k === 1 ? `<p class="meta">${t.x.tx.o.id === id ? 'Este es el título de la propuesta original. ' : ''}El texto cambió durante el trámite: abajo se ve en «Qué texto se tramita».</p>` : ''}
+      ${moc ? '' : materiasFicha(M, id, c)}
       ${titulo('h2', 'Trámite', AYUDA_TRAMITE)}
       ${t ? `${datosTramite(t)}${barraTramite(t)}${historialTramite(tipo, t)}` : '<p class="meta">Todavía no se ha leído el expediente de esta iniciativa.</p>'}
       ${otros.length ? `<p>En la otra cámara: ${otros.map((k) => `<a href="${enlaceIni('pl', k)}">proyecto ${numIni(k)} ${/-S$/.test(k) ? 'del Senado' : 'de Diputados'}</a>`).join(', ')}. <a href="#/entre-camaras/${esc(id)}">Ver su recorrido entre las dos cámaras</a>.</p>` : ''}
@@ -1617,34 +1618,72 @@
       <nav class="paginas" id="moc-paginas" aria-label="Páginas de mociones"></nav>`;
   }
 
+  // ---------- Materias: de qué trata cada proyecto (datos/materias.json) ----------
+  // Las asigna un clasificador local con el título (materias.py). Sin ese archivo el sitio se ve igual, sin materias.
+  let materias = null;
+  const cargarMaterias = () => (materias = materias || fetch('datos/materias.json', { cache: 'no-cache' })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => { materias = null; return null; }));
+  // [materias]
+  const AVISO_MATERIAS = 'Materias asignadas por un programa a partir del título. Pueden tener errores.';
+  // Las cifras son las de informes/clasificador-materias-2026-12-29/resultados.json («sin_usar»); una prueba comprueba que coincidan.
+  const AYUDA_MATERIAS = `<p>De qué trata el proyecto, según su <b>título</b>; no se lee el articulado. Un proyecto puede tener varias materias y cuenta en cada una: las cifras por materia suman más que el total de proyectos.</p>
+    <p><b>Cómo se asignan</b>: cada vez que se actualizan los datos, un programa busca en el título las expresiones propias de cada materia y las combina con el resto de las palabras mediante un modelo estadístico (regresión logística, con <a href="https://scikit-learn.org">scikit-learn</a>). Al clasificar no interviene ningún modelo de lenguaje.</p>
+    <p><b>De qué aprendió</b>: de 1.764 títulos ya clasificados, entre ellos los proyectos presentados hasta el 28 de diciembre de 2026. Esos ejemplos los clasificó una inteligencia artificial; una persona resolvió dudas en 72.</p>
+    <p><b>Cuánto acierta</b>: en 373 proyectos que no conocía, 85 de cada 100 materias asignadas coincidieron con la clasificación de referencia, y encontró 78 de cada 100. Falla más en integridad pública y derechos humanos.</p>
+    <p>No es una clasificación oficial del Congreso ni dice si el proyecto está a favor o en contra de algo.</p>`;
+  // Los proyectos con la materia `m`; con «-», los que no tienen ninguna.
+  const tieneMateria = (M, id, m) => !m || (m === '-' ? !M.de[id]?.length : (M.de[id] || []).some((x) => x[0] === m));
+  const opcionesMateria = (M, ids) => [...Object.entries(M.nombres).sort((a, b) => a[1].localeCompare(b[1], 'es')), ['-', 'Sin materia asignada']]
+    .map(([k, t]) => [k, t, ids.filter((id) => tieneMateria(M, id, k)).length]).filter((x) => x[2]);
+  const materiasFila = (M, id) => (M?.de[id]?.length ? `<span class="materias">${M.de[id].map(([k]) => `<span class="materia">${esc(M.nombres[k])}</span>`).join('')}</span>` : '');
+  function materiasFicha(M, id, c) {
+    if (!M) return '';
+    const xs = M.de[id], a = ayuda(AYUDA_MATERIAS, 'Cómo se asignan las materias');
+    if (!xs?.length) return `<p class="meta">${xs ? 'Sin materia: por el título no se puede asignar ninguna con suficiente seguridad.' : 'Materias: todavía sin asignar.'} ${a.b}</p>${a.c}`;
+    return `<div class="materias"><b>${xs.length === 1 ? 'Materia' : 'Materias'}</b>${xs.map(([k]) => `<a class="materia" href="#/${c}/iniciativas/m/${k}">${esc(M.nombres[k])}</a>`).join('')}${a.b}</div>${a.c}
+      <details class="materias-porque"><summary>${xs.length === 1 ? 'Asignada' : 'Asignadas'} por un programa a partir del título: ver por qué</summary>
+        <ul>${xs.map(([k, t]) => `<li><b>${esc(M.nombres[k])}</b>${t ? `: por «${esc(t.toLowerCase())}»` : ''}</li>`).join('')}</ul>
+        <p class="meta">Se muestra la expresión del título que más pesó en cada una. Pueden tener errores.</p></details>`;
+  }
+  // Para las estadísticas: { nombres, de: fila → códigos }. Las filas van en el orden de la lista de proyectos; si alguna no
+  // coincide en estado y proponente (archivos de fechas distintas), null: mejor sin materias que con las de otro proyecto.
+  function materiasEstadisticas(M, x, lista) {
+    if (!M || !x || x.filas.length !== lista.length || x.filas.some((f, i) => x.estados[f[1]] !== lista[i][3] || x.proponentes[f[2]] !== lista[i][4])) return null;
+    return { nombres: M.nombres, de: new Map(x.filas.map((f, i) => [f, (M.de[lista[i][0]] || []).map((m) => m[0])])) };
+  }
+  // [/materias]
+
   // ---------- Proyectos de ley (SPLEY), todos los de la cámara ----------
   const SPLEY = { senado: 'https://wb2server.congreso.gob.pe/spley-portal/#/senado/expediente/consulta', diputados: 'https://wb2server.congreso.gob.pe/spley-portal/#/diputados/expediente/consulta' };
   const listas = {};
   const cargarProyectos = async (c) => listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
-  async function contenidoProyectos(c, q0 = '') {
-    const d = await cargar(c);
-    const L = await cargarProyectos(c);
+  async function contenidoProyectos(c, q0 = '', m0 = '') {
+    const [d, L, M] = await Promise.all([cargar(c), cargarProyectos(c), cargarMaterias()]);
+    const opciones = M ? opcionesMateria(M, L.proyectos.map((p) => p[0])) : [], a = ayuda(AYUDA_MATERIAS, 'Cómo se asignan las materias');
     const estados = [...new Set(L.proyectos.map((p) => p[3]))].sort((a, b) => a.localeCompare(b, 'es'));
     despues.push(() => {
-      const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), caja = document.getElementById('proy-lista'), nav = document.getElementById('proy-paginas');
+      const q = document.getElementById('proy-q'), est = document.getElementById('proy-est'), mat = document.getElementById('proy-mat'), caja = document.getElementById('proy-lista'), nav = document.getElementById('proy-paginas');
       const pag = paginador(nav, 10);
       if (q0) q.value = q0;
       const pintar = () => {
-        const t = norm(q.value.trim()), e = est.value;
-        const hall = L.proyectos.filter((p) => (!e || p[3] === e) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
+        const t = norm(q.value.trim()), e = est.value, m = mat?.value || '';
+        const hall = L.proyectos.filter((p) => (!e || p[3] === e) && (!m || tieneMateria(M, p[0], m)) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a><br><span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a>${materiasFila(M, p[0]) || '<br>'}<span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${esc(p[4])}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
-      q.addEventListener('input', pintar); est.addEventListener('change', pintar); pintar();
+      q.addEventListener('input', pintar); est.addEventListener('change', pintar); mat?.addEventListener('change', pintar); pintar();
     });
     return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString(NUM)})</span>`,
       `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. Al abrir un proyecto se ven los hitos de su trámite.</p>
        <p><b>Título</b>: el de la propuesta original. «Con texto sustitutorio» avisa de que el dictamen o el Pleno lo cambiaron por otro: el contenido puede ser distinto.</p>
+       ${M ? '<p><b>Materias</b>: de qué trata cada proyecto, según su título. Las asigna un programa; el «?» junto al filtro explica cómo y cuánto acierta.</p>' : ''}
        <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
       <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
       <div class="filtros"><input type="search" id="proy-q" placeholder="Buscar por número, título, autor o proponente" aria-label="Buscar proyectos">
-        <select id="proy-est" aria-label="Estado en SPLEY"><option value="">Todos los estados</option>${estados.map((e) => `<option>${esc(e)}</option>`).join('')}</select></div>
+        <select id="proy-est" aria-label="Estado en SPLEY"><option value="">Todos los estados</option>${estados.map((e) => `<option>${esc(e)}</option>`).join('')}</select>
+        ${M ? `<select id="proy-mat" aria-label="Materia"><option value="">Todas las materias</option>${opciones.map(([k, t, n]) => `<option value="${k}"${k === m0 ? ' selected' : ''}>${esc(t)} (${n.toLocaleString(NUM)})</option>`).join('')}</select>` : ''}</div>
+      ${M ? `<p class="meta">${AVISO_MATERIAS} ${a.b}</p>${a.c}` : ''}
       <div id="proy-lista"></div>
       <nav class="paginas" id="proy-paginas" aria-label="Páginas de proyectos"></nav>
       ${L.congreso?.length ? `${titulo('h2', `Presentados al Congreso en conjunto <span class="meta">(${L.congreso.length})</span>`, '<p>Los que tramitan las dos cámaras juntas, como el presupuesto. Tienen numeración propia y no entran en las cuentas de ninguna cámara.</p>')}
@@ -1669,14 +1708,15 @@
   async function iniciativas(c, tab, extra) {
     if (tab === 'pl' || tab === 'moc') return iniciativa(c, tab, extra);
     const d = await cargar(c);
-    const busq = tab === 'p' ? extra : '';
+    const busq = tab === 'p' ? extra : '', materia = tab === 'm' ? extra : '';  // iniciativas/p/texto e iniciativas/m/materia: la lista ya filtrada
     const activa = Object.keys(PESTANAS_INI).includes(tab) ? tab : 'proyectos', P = PESTANAS_INI[activa];
     const enlace = ([k, x]) => `<a href="#/${c}/iniciativas${x.ruta}"${k === activa ? ' aria-current="page"' : ''}>${x.t} <span class="meta">${x.n(d.iniciativas).toLocaleString(NUM)}</span></a>`;
-    const cuerpo = await P.contenido(c, busq);
+    const cuerpo = await P.contenido(c, busq, materia);
+    const mat = activa === 'proyectos' ? materiasEstadisticas(await cargarMaterias(), d.iniciativas?.proyectos, (await cargarProyectos(c)).proyectos) : null;
     return `${migas(c, ['iniciativas', 'Proyectos y mociones'])}
       ${titulo('h1', `${CAMARAS[c]}: Proyectos de ley y mociones`, '<p>Lo que se presenta en la cámara: proyectos de ley del SPLEY y mociones de orden del día del portal del Congreso. Las estadísticas se calculan sobre el conjunto elegido. «Fiscalización» reúne, de esas mismas mociones, las que piden cuentas a una autoridad o una comisión investigadora.</p>')}
       <nav class="pestanas" aria-label="Proyectos de ley y mociones">${Object.entries(PESTANAS_INI).map(enlace).join('')}</nav>
-      ${P.estadisticas ? `<details class="estadisticas-caja"><summary>Estadísticas</summary>${estadisticas(d, P.estadisticas)}</details>` : ''}
+      ${P.estadisticas ? `<details class="estadisticas-caja"><summary>Estadísticas</summary>${estadisticas(d, P.estadisticas, mat)}</details>` : ''}
       ${cuerpo}`;
   }
 
@@ -1687,7 +1727,8 @@
   const DESGLOSAR = [['', 'Nada'], ['clase', 'Clase'], ['etapa', 'Etapa']];
   const PALETA = ['#1f2a68', '#d9a514', '#2e7d32', '#c62828', '#7a8cc8', '#9e9e9e', '#5d4037'];
   let nEst = 0;
-  function estadisticas(d, clase) {
+  // mat: las materias de cada fila (materiasEstadisticas), o null si no hay; añade «Materia» y los filtros por materia y bancada.
+  function estadisticas(d, clase, mat = null) {
     const x = d.iniciativas?.[clase];
     if (!x || !x.filas.length) return '';
     const id = `est-${clase}-${++nEst}`, moc = clase === 'mociones';
@@ -1697,20 +1738,21 @@
       estado: (f) => x.estados[f[1]], etapa: (f) => x.etapas[x.etapa_estado[f[1]]],
     };
     const orden = { clase: x.clases, etapa: x.etapas };
-    const estado = { agr: 'clase', des: '', pct: false, ord: '' };
+    const estado = { agr: 'clase', des: '', pct: false, ord: '', mat: '', ban: '' };
     const MINIMO = 5;  // para ordenar por porcentaje: con menos iniciativas, un 100 % no dice nada
-    // Claves de agrupación de una fila: una (tipo, estado, bancada…) o varias (cada autor).
+    const deBancada = (f, color = {}) => {
+      const bs = [...new Set(f[f.length - 1].map((i) => d.parlamentarios[i].bancada).filter(Boolean))];
+      const k = bs.length === 1 ? nombreSigla(d, bs[0]) : bs.length > 1 ? 'Varias bancadas'
+        : moc ? 'Sin autor identificado' : `Sin autor parlamentario: ${x.proponentes[f[2]]}`;
+      if (bs.length === 1) color[k] = d.color[bs[0]];
+      return k;
+    };
+    // Claves de agrupación de una fila: una (tipo, estado, bancada…) o varias (cada materia o cada autor).
     const claves = (f, color, enlace) => {
-      const autores = f[f.length - 1];
       if (val[estado.agr]) return [val[estado.agr](f)];
-      if (estado.agr === 'bancada') {
-        const bs = [...new Set(autores.map((i) => d.parlamentarios[i].bancada).filter(Boolean))];
-        const k = bs.length === 1 ? nombreSigla(d, bs[0]) : bs.length > 1 ? 'Varias bancadas'
-          : moc ? 'Sin autor identificado' : `Sin autor parlamentario: ${x.proponentes[f[2]]}`;
-        if (bs.length === 1) color[k] = d.color[bs[0]];
-        return [k];
-      }
-      return autores.map((i) => {
+      if (estado.agr === 'bancada') return [deBancada(f, color)];
+      if (estado.agr === 'materia') return mat.de.get(f).length ? mat.de.get(f).map((k) => mat.nombres[k]) : ['Sin materia asignada'];
+      return f[f.length - 1].map((i) => {
         const m = d.parlamentarios[i];
         color[m.nombre] = d.color[m.bancada]; enlace[m.nombre] = `#/${d.c}/p/${m.id}`;
         return m.nombre;
@@ -1721,7 +1763,7 @@
       if (!caja) return;
       const pintar = () => {
         const sin = moc && caja.querySelector('[data-sin-saludo]').checked;
-        const filas = x.filas.filter((f) => !(sin && saludo.has(f[0])));
+        const filas = x.filas.filter((f) => !(sin && saludo.has(f[0])) && (!estado.mat || mat.de.get(f).includes(estado.mat)) && (!estado.ban || deBancada(f) === estado.ban));
         const des = estado.des && estado.des !== estado.agr ? estado.des : '';
         const cats = des ? orden[des] : [''];
         const grupos = new Map(), color = {}, enlace = {};
@@ -1753,7 +1795,7 @@
           n: (a, b) => (b[1][cat] || 0) - (a[1][cat] || 0) || porTotal(a, b),
           p: (a, b) => cuota(b) - cuota(a) || porTotal(a, b),
         }[modo]);
-        const max = estado.agr === 'parl' ? 20 : 14, top = lista.slice(0, max), resto = lista.slice(max);
+        const max = { parl: 20, materia: Infinity }[estado.agr] || 14, top = lista.slice(0, max), resto = lista.slice(max);
         // La cifra junto a la barra: la categoría por la que se ordena o, si no, la primera del desglose.
         const destacada = cat || cats[0];
         const tope = Math.max(...top.map((r) => r[2]), 1);
@@ -1774,6 +1816,7 @@
           etapa: moc ? 'Etapa: agrupa el estado del portal («Tramitada o leída»: el destino habitual de los saludos).' : 'Etapa: agrupa el estado del SPLEY.',
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado actual en el SPLEY.',
           bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ' Sin autor parlamentario: el proponente que da el SPLEY.'} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
+          materia: AYUDA_MATERIAS.replace(/^<p>|<\/p>$/g, ''),
           parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'} Se muestran los 20 primeros según el orden elegido.`,
         };
         const leyenda = des ? `<ul class="leyenda">${cats.map((c) => `<li><span class="punto" style="background:${colorCat(c)}"></span>${esc(c)}</li>`).join('')}</ul>` : '';
@@ -1782,7 +1825,7 @@
           estado.pct ? '<p>En porcentaje, cada barra suma 100 %.</p>' : '',
           modo === 'p' ? `<p>Al ordenar por porcentaje solo entran quienes tienen al menos ${MINIMO} ${moc ? 'mociones' : 'proyectos'}: con menos, un 100 % no dice nada.</p>` : '',
           moc && sin ? '<p>Sin las de saludo.</p>' : ''].join(''), 'Cómo se cuenta');
-        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString(NUM)} ${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''} ${explica.b}</p>${explica.c}
+        caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString(NUM)} ${estado.mat || estado.ban ? `de ${x.filas.length.toLocaleString(NUM)} ` : ''}${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''} ${explica.b}</p>${explica.c}${estado.agr === 'materia' || estado.mat ? `<p class="meta">${AVISO_MATERIAS}</p>` : ''}
           ${leyenda}<div class="barras">${top.map(barra).join('')}
           ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}</div>`;
         caja.querySelectorAll('[data-agr]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.agr === estado.agr));
@@ -1794,14 +1837,19 @@
       caja.querySelectorAll('[data-pct]').forEach((b) => b.addEventListener('click', () => { estado.pct = b.dataset.pct === '1'; pintar(); }));
       caja.querySelector('[data-sin-saludo]')?.addEventListener('change', pintar);
       caja.querySelector('[data-ord]').addEventListener('change', (ev) => { estado.ord = ev.target.value; pintar(); });
+      ['mat', 'ban'].forEach((k) => caja.querySelector(`[data-${k}]`)?.addEventListener('change', (ev) => { estado[k] = ev.target.value; pintar(); }));
       pintar();
     });
     const grupo = (attr, ops, etq) => `<div class="botones" role="group" aria-label="${etq}">${ops.map(([k, t]) => `<button type="button" data-${attr}="${k}">${t}</button>`).join('')}</div>`;
+    const lista = (attr, etq, todas, ops) => `<label class="meta">${etq} <select data-${attr}><option value="">${todas}</option>${ops.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}</select></label>`;
+    const az = (a, b) => a.localeCompare(b, 'es');
+    // Bancadas por nombre y, al final, «Varias bancadas» y los proponentes que no son parlamentarios.
+    const bancadas = mat ? [...new Set(x.filas.map((f) => deBancada(f)))].sort((a, b) => /^(Varias|Sin autor)/.test(a) - /^(Varias|Sin autor)/.test(b) || az(a, b)) : [];
     return `<div class="estadisticas" id="${id}">
-      <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', AGRUPAR, 'Agrupar por')}</div>
+      <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', mat ? [AGRUPAR[0], ['materia', 'Materia'], ...AGRUPAR.slice(1)] : AGRUPAR, 'Agrupar por')}</div>
       <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', DESGLOSAR, 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
       ${moc && saludo.size ? '<label class="meta"><input type="checkbox" data-sin-saludo> Sin las de saludo</label>' : ''}</div>
-      <div class="botones-fila"><label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
+      <div class="botones-fila">${mat ? `${lista('mat', 'Solo la materia', 'Todas', Object.entries(mat.nombres).sort((a, b) => az(a[1], b[1])))}${lista('ban', 'Solo la bancada', 'Todas', bancadas.map((b) => [b, b]))}` : ''}<label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
   }
   async function evento(c, id, modo) {
     const [d, debIdx] = await Promise.all([cargar(c), cargarIndiceDebates()]);
@@ -2931,7 +2979,7 @@
   }
 
   async function datos(c) {
-    const d = await cargar(c);
+    const [d, M] = await Promise.all([cargar(c), cargarMaterias()]);
     const fechas = [...new Set(d.eventos.map((e) => e.fecha))];
     const filas = fechas.map((f) => {
       const es = d.eventos.filter((e) => e.fecha === f);
@@ -2963,6 +3011,7 @@
       </div><div>
         <h3>Coincidencia y coordenadas</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Coordenadas parlamentarias</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se calculan los meses con al menos 10 de esas votaciones y, con menos de ${POCAS_VOTACIONES}, el mapa lleva un aviso porque las posiciones son menos estables.</p>
         <h3>Iniciativas</h3><p>Proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> y mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. El tipo del proyecto es una clasificación indicativa del título. La bancada proponente es la actual, no necesariamente la que tenía al presentar la iniciativa.</p>
+        ${M ? `<h3>Materias de los proyectos</h3>${AYUDA_MATERIAS}` : ''}
         <h3>Visitas</h3><p>Ingresos registrados en el <a href="https://wb2server.congreso.gob.pe/regvisitastransparencia/">registro de visitas del Congreso</a>: el edificio y la persona o unidad visitada. No dicen qué se trató ni prueban influencia. Las variantes de una misma entidad se unen; los visitantes homónimos se suman.</p>
       </div></div>
       <h2>Estado de las sesiones</h2>

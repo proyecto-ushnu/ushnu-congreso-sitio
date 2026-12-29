@@ -371,6 +371,16 @@ tr.alerta td { background: #fff4d6; }
 .vis-tops ol { list-style: none; padding-left: 0; counter-reset: top; }
 .vis-tops li::before { counter-increment: top; content: counter(top); color: var(--gris); min-width: 1.1em; }
 .vis-tops li button { flex: 1; }
+/* Materias de un proyecto: etiquetas neutras, sin color por materia */
+.materias { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.materia { display: inline-block; padding: 2px 10px; border: 1px solid var(--linea); border-radius: var(--radio-pill); background: #fff; font-size: .82rem; line-height: 1.5; color: var(--tinta); }
+a.materia { color: var(--azul); }
+a.materia:hover { box-shadow: none; border-color: var(--azul); }
+td .materias { gap: 4px; margin: 5px 0 3px; }
+td .materia { padding: 0 8px; font-size: .76rem; }
+.materias-porque { margin: 4px 0 14px; }
+@media (min-width: 701px) { .filtros:has(#proy-mat) > select { flex: 1 1 220px; min-width: 0; } }  /* los tres filtros en una fila */
+.materias-porque summary { color: var(--gris); font-size: .92rem; cursor: pointer; }
 /* Sigla de bancada como etiqueta enlazada */
 .sigla { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: var(--radio-sm); border: 1px solid var(--c); border-left-width: 4px; font-size: .72rem; font-weight: 700; color: var(--tinta); line-height: 1.5; vertical-align: 1px; white-space: nowrap; }
 a.sigla:hover { box-shadow: none; background: #f4f4f7; }

@@ -325,7 +325,11 @@ tr.alerta td { background: #fff4d6; }
 .matriz td.cohesion .barra { flex: 1; min-width: 120px; height: 12px; }
 .matriz td.cohesion b { min-width: 3.2em; text-align: right; }
 /* Detalle de un par de bancadas (coincidencias.js) */
-#coincidencias .celda[data-frac] { cursor: pointer; }
+#coincidencias .celda[data-frac], #firmas .celda[data-frac] { cursor: pointer; }
+#firmas .sola { background: #f3f3f6; }
+#firmas .terceras th { white-space: normal; text-align: left; font-weight: 400; }
+#firmas .terceras thead th { font-weight: 600; }
+#firmas .terceras thead th.n { text-align: right; }
 .matriz td[aria-current] { outline: 3px solid var(--amarillo); outline-offset: -3px; }
 .par { margin-top: 18px; border-top: 3px solid var(--azul); }
 .par__cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }

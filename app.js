@@ -1607,7 +1607,20 @@
       };
       q.addEventListener('input', pintar); clase.addEventListener('change', pintar); pintar();
     });
-    return `${titulo('h2', `Lista <span class="meta">(${num(total)})</span>`,
+    despues.push(() => {
+      const caja = document.getElementById('firmas');
+      caja?.addEventListener('toggle', async () => {
+        const cuerpo = caja.querySelector('div');
+        if (!caja.open || cuerpo.dataset.listo) return;
+        cuerpo.dataset.listo = '1';
+        try {
+          const F = await import('./firmas.js?v=20261229a');
+          F.montar(cuerpo, { c, d: cache[c], mociones, NUM, esc, legible, corto, dia, ayuda, detalle, paginador, nombreSigla, enlace: (id) => enlaceIni('moc', id) });
+        } catch { delete cuerpo.dataset.listo; cuerpo.innerHTML = '<p class="meta">No se pudieron cargar las firmas.</p>'; }
+      });
+    });
+    return `<details class="estadisticas-caja" id="firmas"><summary>Firmas conjuntas entre bancadas</summary><div><p class="meta">Cargando…</p></div></details>
+      ${titulo('h2', `Lista <span class="meta">(${num(total)})</span>`,
       `<p>Mociones del periodo 2026–2031 según el <a href="${PORTAL_MOCIONES}">portal de mociones</a> del Congreso. Al abrir una se ven los hitos de su trámite.</p>
        <p>Al entrar se muestran las que pueden pasar por el Pleno. Las de saludo las tramita la Junta de Portavoces; elígelas en el filtro para verlas.</p>
        <p><b>Votaciones</b>: una votación se enlaza con una moción cuando su asunto cita el número de la moción, o cuando el portal registró un resultado de la moción («admitida a debate», «aprobada»…) a la hora de una sola votación de esa sesión. Lo que no cumple eso no se enlaza. Si el portal y el acta dan horas distintas, se muestran las dos; con más de 12 horas de diferencia el caso se marca como problemático.</p>`)}

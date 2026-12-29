@@ -1226,6 +1226,7 @@
     const nominal = d.parlamentarios.map((m, i) => [m, i]).filter(([, i]) => e.v[i] !== '-')
       .map(([m, i]) => `<tr><td><a href="#/${d.c}/p/${m.id}">${esc(m.nombre)}</a></td><td>${d.sigla(e, i)}</td><td>${VOTO[e.v[i]][0]}</td></tr>`).join('');
     return `<h2>Por bancada</h2><div class="tabla"><table><thead><tr>${cab}</tr></thead><tbody>${filas}</tbody></table></div>
+      ${vot && !e.comision ? lineaDivision(d, e) : ''}
       <details><summary><h2 style="display:inline">${vot ? 'Votación nominal' : 'Lista de asistencia'}</h2></summary><div class="tabla"><table><thead><tr><th>Nombre</th><th>Bancada</th><th>${vot ? 'Voto' : 'Asistencia'}</th></tr></thead><tbody>${nominal}</tbody></table></div></details>`;
   }
 
@@ -2988,6 +2989,32 @@
     return out;
   }
 
+  // División de una votación, en votos de quienes tienen bancada conocida ese día, en dos partes que suman el total:
+  // `dentro`, los que no siguieron la opción más votada de su bancada (V − ΣMᵦ), y `entre`, el resto (ΣMᵦ − M).
+  // `sin`: votos Sí, No o Abstención que quedan fuera por no tener bancada conocida.
+  function partesDivision(d, e) {
+    const t = { S: 0, N: 0, A: 0 }, n = cuenta(e);
+    let v = 0, con = 0;
+    for (const b of Object.values(mayorias(d, e))) { v += b.tot; con += b.con; for (const k of 'SNA') t[k] += b.n[k]; }
+    const m = Math.max(t.S, t.N, t.A);
+    return { v, fuera: v - m, dentro: v - con, entre: con - m, sin: (n.S || 0) + (n.N || 0) + (n.A || 0) - v };
+  }
+  const AYUDA_PARTES = `<p><b>División</b>: los votos que quedaron fuera de la opción más votada del Pleno (Sí, No o Abstención). Se parte en dos:</p>
+    <p><b>Dentro de las bancadas</b>: votos que no siguieron la opción más votada de su propia bancada.</p>
+    <p><b>Entre bancadas</b>: el resto. Si todas las bancadas se reparten igual por dentro, es 0 aunque el Pleno esté dividido.</p>
+    <p>Cuentan los votos de quienes tenían bancada conocida ese día. Las ausencias y las licencias no cuentan. No mide polarización ni distancia ideológica.</p>`;
+  const votosSinBancada = (k) => (k ? ` No ${k === 1 ? 'entra 1 voto' : `entran ${miles(k)} votos`} de quien no tenía bancada conocida.` : '');
+  function lineaDivision(d, e) {
+    const p = partesDivision(d, e);
+    if (!p.v) return '';
+    const a = ayuda(AYUDA_PARTES, 'Cómo se divide una votación');
+    const todos = p.fuera > 1 ? 'todos ' : '';
+    const reparto = !p.dentro ? `${todos}por diferencias entre bancadas` : !p.entre ? `${todos}por diferencias dentro de las bancadas` : `${p.entre} por diferencias entre bancadas y ${p.dentro} dentro de ellas`;
+    return `<p><b>División del Pleno:</b> ${p.fuera
+      ? `${p.fuera} de ${p.v} votos (${pct(p.fuera, p.v)}) ${p.fuera === 1 ? 'quedó' : 'quedaron'} fuera de la opción más votada, ${reparto}.`
+      : `ninguna. ${p.v === 1 ? 'Hubo un solo voto' : `Los ${p.v} votos fueron a la misma opción`}.`}${votosSinBancada(p.sin)} ${a.b}</p>${a.c}`;
+  }
+
   // ---------- Microficha (compartida por el mapa 2D, el 3D y la lista accesible) ----------
 
   const fotos = new Map();  // una sola descarga por foto: la Image queda en memoria
@@ -3794,7 +3821,7 @@
   function montarCoincidencias(d, vots, co, par, div) {
     const caja = document.getElementById('coincidencias');
     const enfocar = ultimaVista !== d.c + 'mapa';  // al llegar por un enlace se va al detalle; al cambiar de periodo no se mueve la página
-    import('./coincidencias.js?v=20261228a').then(({ montar, cola, leerCola }) => {
+    import('./coincidencias.js?v=20261229a').then(({ montar, cola, leerCola }) => {
       if (!caja?.isConnected) return;
       const inicial = leerCola(par, div, d.siglas.map((s) => s.sigla));
       const selectores = [...document.querySelectorAll('.controles a.boton')], bases = selectores.map((a) => a.getAttribute('href'));
@@ -3802,7 +3829,7 @@
       const actual = selectores.find((a) => a.getAttribute('aria-current') === 'true').getAttribute('href');
       poner(inicial.par, inicial.min);
       montar(caja, { c: d.c, d, vots, co, ...inicial, enfocar, alCambiar: (p, m) => { poner(p, m); history.replaceState(null, '', actual + cola(p, m)); },
-        esc, pct, ayuda, titulo, corto, legible, fecha, desenlace, cuenta, mayorias, coincidencias, nombreSigla, paginador, VOTO });
+        esc, pct, ayuda, titulo, corto, legible, fecha, desenlace, cuenta, mayorias, coincidencias, partesDivision, AYUDA_PARTES, votosSinBancada, miles, nombreSigla, paginador, VOTO });
     }).catch((err) => console.error(err));  // sin el módulo queda la matriz de siempre
   }
 

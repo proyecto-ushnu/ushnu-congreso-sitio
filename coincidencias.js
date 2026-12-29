@@ -32,6 +32,29 @@ export function comparar(vots, a, b, mayorias) {
   return r;
 }
 
+// Qué hizo cada una de las `otras` bancadas en las votaciones en que el par coincidió (`iguales`, de comparar). Cada votación va a un
+// solo grupo; en la cuenta (x de n) solo entran aquellas en que la tercera tiene posición única.
+export function terceras(iguales, otras, mayorias) {
+  const casos = ['S', 'N', 'A'].flatMap((o) => iguales[o].map((e) => ({ e, o, M: mayorias(e) })));
+  return otras.map((s) => {
+    const r = { s, igual: { S: [], N: [], A: [] }, distinta: [], sinUnica: [], sinVoto: [] };
+    for (const { e, o, M } of casos) (!M[s] ? r.sinVoto : !M[s].may ? r.sinUnica : M[s].may === o ? r.igual[o] : r.distinta).push(e);
+    r.x = r.igual.S.length + r.igual.N.length + r.igual.A.length;
+    r.n = r.x + r.distinta.length;
+    return r;
+  });
+}
+
+// Suma de las partes de la división de varias votaciones, y en cuántas pesa más cada una.
+export function sumarPartes(ps) {
+  const r = { v: 0, fuera: 0, dentro: 0, entre: 0, sin: 0, masEntre: 0, masDentro: 0, mitad: 0 };
+  for (const p of ps) {
+    for (const k of ['v', 'fuera', 'dentro', 'entre', 'sin']) r[k] += p[k];
+    if (p.fuera) r[p.entre > p.dentro ? 'masEntre' : p.entre < p.dentro ? 'masDentro' : 'mitad']++;
+  }
+  return r;
+}
+
 // Bancadas que compartieron posición en una votación: {S: […], N: […], A: […], '': sin posición única}.
 export function grupos(M) {
   const g = { S: [], N: [], A: [], '': [] };
@@ -61,10 +84,12 @@ export function montar(caja, x) {
   caja.innerHTML = `<div class="controles"><span>División del Pleno ${ayDiv.b}</span>${ayDiv.c}
       <div class="botones" role="group" aria-label="División mínima del Pleno">${[[0, 'Sin filtro'], [10, '10 % o más'], [25, '25 % o más']].map(([k, t]) => `<button type="button" data-min="${k}">${t}</button>`).join('')}</div></div>
     <p class="meta" data-quedan role="status"></p>
+    <div data-partes></div>
     <p>Elige una celda para ver las votaciones de ese par.<span class="con-teclado"> Con el teclado: flechas para moverte e Intro para abrirla.</span></p>
     <div data-matriz></div>
     <section class="par" aria-labelledby="par-titulo" hidden></section>`;
   const zona = caja.querySelector('[data-matriz]'), sec = caja.querySelector('.par'), quedan = caja.querySelector('[data-quedan]');
+  const ayPartes = ayuda(`${x.AYUDA_PARTES}<p>El porcentaje suma los votos de todas las votaciones: pesan más las más divididas. Por eso se dice también en cuántas votaciones pesó más cada parte.</p>`, 'Cómo se divide el Pleno');
 
   const celdaDe = (td) => {
     const a = co.activas[td.parentElement.rowIndex - 1], b = co.activas[td.cellIndex - 1];
@@ -85,6 +110,16 @@ export function montar(caja, x) {
     quedan.textContent = min
       ? `Quedan ${usadas.length} de las ${vots.length} votaciones informativas del periodo. Al quitar las menos divididas, la coincidencia puede bajar solo por eso.`
       : `Se usan las ${vots.length} votaciones informativas del periodo.`;
+    pintarPartes();
+  }
+  function pintarPartes() {
+    const p = sumarPartes(usadas.map((e) => x.partesDivision(d, e))), miles = x.miles;
+    const parte = (cl, t, k) => `<span><span class="punto ${cl}"></span> ${t}: <b>${miles(k)}</b> (${pct(k, p.fuera)})</span>`;
+    const veces = [[p.masEntre, 'entre bancadas'], [p.masDentro, 'dentro de ellas'], [p.mitad, 'por igual']].filter(([k]) => k).map(([k, t]) => `${t} en ${k}`);
+    caja.querySelector('[data-partes]').innerHTML = p.fuera ? `<div class="partes"><p><b>Cómo se divide el Pleno</b> ${ayPartes.b} En ${usadas.length === 1 ? 'esa votación' : `esas ${usadas.length} votaciones`}, ${miles(p.fuera)} de ${miles(p.v)} votos quedaron fuera de la opción más votada.</p>${ayPartes.c}
+      <span class="barra ancha apilada" aria-hidden="true"><i class="entre" style="width:${(100 * p.entre) / p.fuera}%"></i><i class="dentro" style="width:${(100 * p.dentro) / p.fuera}%"></i></span>
+      <p class="partes__ley">${parte('entre-l', 'Entre bancadas', p.entre)}${parte('dentro-l', 'Dentro de las bancadas', p.dentro)}</p>
+      <p class="meta">Votación por votación, la mayor parte de la división fue ${veces.join(', ').replace(/, ([^,]*)$/, ' y $1')}.${x.votosSinBancada(p.sin)}</p></div>` : '';
   }
 
   const recuento = (n) => `Sí ${n.S || 0} · No ${n.N || 0} · Abst. ${n.A || 0}`;
@@ -101,6 +136,23 @@ export function montar(caja, x) {
       <span class="meta">Posición de cada bancada. ${juntos.join('. ')}.</span></li>`;
   }
 
+  // Las demás bancadas en las votaciones en que coincidió el par. Cada cifra es un botón que deja esas votaciones en la lista de abajo.
+  function tablaTerceras(r, otras) {
+    const [a, b] = par, grupos3 = [];
+    const boton = (es, texto, que) => (es.length ? `<button type="button" class="boton-texto" data-g="${grupos3.push({ es, que }) - 1}" aria-label="${esc(que)}: ${texto}. Ver en la lista">${texto}</button>` : texto);
+    const filas = terceras(r.iguales, otras, mayorias).map((t) => {
+      const s = t.s, igual = [...t.igual.S, ...t.igual.N, ...t.igual.A], n = (es, que) => `<td class="n">${boton(es, String(es.length), `${s} ${que}`)}</td>`;
+      return `<tr><th scope="row" title="${esc(x.nombreSigla(d, s))}"><span class="punto" style="background:${d.color[s]}"></span> ${esc(s)}</th>
+        <td>${t.n ? `${boton(igual, `${t.x} de ${t.n}`, `${s} votó igual`)}${t.n >= MINIMO ? ` <span class="meta">(${pct(t.x, t.n)})</span>` : ''}` : '<span class="meta">Sin casos comparables</span>'}</td>
+        ${n(t.igual.S, 'también votó Sí')}${n(t.igual.N, 'también votó No')}${n(t.igual.A, 'también se abstuvo')}${n(t.distinta, 'votó distinto')}${n(t.sinUnica, 'no tuvo posición única')}${n(t.sinVoto, 'no emitió ningún voto válido')}</tr>`;
+    }).join('');
+    return { grupos3, html: `${titulo('h4', 'Qué hicieron las demás bancadas', `<p>Solo cuentan las votaciones en que ${esc(a)} y ${esc(b)} coincidieron, con el periodo y el filtro elegidos. Salen las bancadas de la matriz.</p>
+        <p><b>Votó igual</b>: en cuántas la posición de la otra bancada fue la misma, de aquellas en que tuvo posición única. Con menos de ${MINIMO} no se da porcentaje.</p>
+        <p>Los empates internos y las votaciones sin ningún voto válido de esa bancada van aparte.</p><p>Es coincidencia en esas votaciones, no prueba de una alianza.</p>`)}
+      <p>En ${r.x === 1 ? 'la votación' : `las ${r.x} votaciones`} en que ${esc(a)} y ${esc(b)} coincidieron. Elige una cifra para ver esas votaciones en la lista.</p>
+      <div class="tabla"><table class="terceras"><thead><tr><th>Bancada</th><th>Votó igual</th><th class="n">En Sí</th><th class="n">En No</th><th class="n">En Abst.</th><th class="n">Votó distinto</th><th class="n">Sin posición única</th><th class="n">Sin votos</th></tr></thead><tbody>${filas}</tbody></table></div>` };
+  }
+
   function pintarDetalle() {
     const [a, b] = par, r = comparar(usadas, a, b, mayorias), una = (k, s, p) => `${k} ${k === 1 ? s : p}`;
     const cifra = r.y >= MINIMO ? ` (${pct(r.x, r.y)})` : '';
@@ -109,7 +161,8 @@ export function montar(caja, x) {
     const fuera = [r.sinUnica.length ? `${una(r.sinUnica.length, 'votación', 'votaciones')} sin posición única` : '', r.sinVoto.length ? `${una(r.sinVoto.length, 'votación', 'votaciones')} en que alguna de las dos no emitió ningún voto válido` : ''].filter(Boolean);
     const clases = [['Coincidieron en Sí', r.iguales.S], ['Coincidieron en No', r.iguales.N], ['Coincidieron en Abstención', r.iguales.A], ['Discreparon', r.distintas], ['Sin posición única', r.sinUnica]];
     const todas = clases.flatMap(([t, es], k) => es.map((e) => ({ e, t, k }))).sort((p, q) => (q.e.fecha + q.e.hora).localeCompare(p.e.fecha + p.e.hora));
-    const nombre = (s) => esc(x.nombreSigla(d, s));
+    const nombre = (s) => esc(x.nombreSigla(d, s)), otras = co.activas.filter((s) => s !== a && s !== b);
+    const { grupos3, html: demas } = r.x && otras.length ? tablaTerceras(r, otras) : { grupos3: [], html: '' };
     sec.innerHTML = `<div class="par__cab">${titulo('h3', `Coincidencias observadas: ${esc(a)} y ${esc(b)}`, `<p><b>Posición de una bancada</b>: la opción más votada entre sus miembros (Sí, No o Abstención). No hace falta que pase de la mitad.</p>
         <p><b>Sin posición única</b>: dos opciones empatan dentro de la bancada. No es un desacuerdo ni una abstención, así que esa votación no entra en la cuenta del par.</p>
         <p><b>Bancada</b>: la que tenía cada parlamentario en el momento de la votación.</p>
@@ -117,16 +170,28 @@ export function montar(caja, x) {
       <p class="meta">${nombre(a)} y ${nombre(b)}, en ${min ? `las ${usadas.length} votaciones con división de ${min} % o más` : `las ${usadas.length} votaciones informativas`} del periodo.</p>
       <p>${frase}${fuera.length ? ` Fuera de la cuenta: ${fuera.join(' y ')}.` : ''}</p>
       <ul class="indicadores pequenos">${clases.map(([t, es]) => `<li><b>${es.length}</b><span>${t}</span></li>`).join('')}</ul>
+      ${demas}
       ${todas.length ? `<div class="filtros"><label>Ver <select aria-label="Qué votaciones ver"><option value="">Todas (${todas.length})</option>${clases.map(([t, es], k) => (es.length ? `<option value="${k}">${t} (${es.length})</option>` : '')).join('')}</select></label></div>
       <ul class="lista">${todas.map(({ e, t }) => fila(e, t)).join('')}</ul><nav class="paginas" aria-label="Páginas de votaciones del par"></nav>` : ''}`;
     sec.hidden = false;
     if (!todas.length) return;
     const pag = x.paginador(sec.querySelector('.paginas'), 5), li = [...sec.querySelectorAll('.lista > li')], ver = sec.querySelector('.filtros select');
+    let grupo = [];
     const elegir = () => {
       li.forEach((z) => { z.hidden = true; });
-      pag.aplicar(li.filter((_, k) => ver.value === '' || todas[k].k === +ver.value), true);
+      pag.aplicar(li.filter((_, k) => ver.value === '' || (ver.value === 'g' ? grupo.includes(todas[k].e) : todas[k].k === +ver.value)), true);
     };
     ver.addEventListener('change', elegir);
+    sec.querySelector('.terceras')?.addEventListener('click', (ev) => {
+      const g = grupos3[ev.target.closest('[data-g]')?.dataset.g];
+      if (!g) return;
+      grupo = g.es;
+      ver.querySelector('[value="g"]')?.remove();
+      ver.add(new Option(`${g.que} (${g.es.length})`, 'g', false, true));
+      elegir();
+      ver.focus({ preventScroll: true });
+      ver.scrollIntoView({ block: 'center' });
+    });
     elegir();
   }
 

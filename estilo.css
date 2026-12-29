@@ -338,6 +338,19 @@ tr.alerta td { background: #fff4d6; }
 .par__votos dt { font-weight: 600; }
 .par__votos dd { margin: 0; display: grid; grid-template-columns: minmax(80px, 220px) 1fr; gap: 4px 12px; align-items: center; }
 @media (max-width: 600px) { .par__votos dd { grid-template-columns: 1fr; } }
+.par h4 { margin: 22px 0 6px; }
+.terceras th, .terceras td { white-space: nowrap; }
+.terceras tbody th, .terceras td { vertical-align: middle; }
+.terceras thead th { white-space: normal; vertical-align: bottom; }
+.terceras .boton-texto { min-width: 32px; text-align: inherit; text-decoration: underline dotted 1px; text-underline-offset: 4px; }
+.par .tabla + .filtros { margin-top: 18px; }
+@media (max-width: 600px) { .terceras .boton-texto { min-width: 44px; min-height: 44px; } }
+/* División del Pleno entre las bancadas y dentro de ellas (coincidencias.js) */
+.partes { margin: 10px 0 18px; }
+.partes p { margin: 0 0 8px; }
+.partes__ley { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 8px !important; }
+.barra.apilada .entre, .punto.entre-l { background: var(--azul); }
+.barra.apilada .dentro, .punto.dentro-l { background: #9fb0e0; }
 /* Visitas: más frecuentes y páginas */
 .vis-tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 32px; margin: 8px 0 18px; }
 .vis-tops h3 { font-size: .95rem; margin: 0 0 6px; color: var(--azul); }

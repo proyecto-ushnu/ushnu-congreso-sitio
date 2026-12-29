@@ -1536,7 +1536,7 @@
         meta: `${esc(m.tipo)}${m.firmantes.length ? ` · ${firmantesMocion(c, m)}` : ''}` };
     } else {
       const L = await cargarProyectos(c), p = [...L.proyectos, ...(L.congreso || [])].find((q) => q[0] === id);
-      if (p) x = { n: p[1], titulo: legible(p[5]), estado: p[3], url: H.pl[id]?.url || SPLEY[c], vs: p[7], meta: `${quienPropone(p)}${p[6] ? ' · ' + esc(p[6]) : ''}`, ant: avisoAnterior(H.pl[id]?.ant, p[2]) };
+      if (p) x = { n: p[1], titulo: legible(p[5]), estado: p[3], url: H.pl[id]?.url || SPLEY[c], vs: p[7], meta: `${quienPropone(p)}${firmanAhora(p)}`, ant: avisoAnterior(H.pl[id]?.ant, p) };
     }
     if (!x) return noHay();
     const t = tramite(H, tipo, id), nombre = moc ? 'Moción' : 'Proyecto';
@@ -1674,9 +1674,20 @@
   // ---------- Proyectos de ley (SPLEY), todos los de la cámara ----------
   const SPLEY = { senado: 'https://wb2server.congreso.gob.pe/spley-portal/#/senado/expediente/consulta', diputados: 'https://wb2server.congreso.gob.pe/spley-portal/#/diputados/expediente/consulta' };
   const listas = {};
-  // Proyectos del Congreso 2021-2026 que siguen en este periodo (fila[9]): el portal les pone un proponente que no es quien los presentó.
-  const quienPropone = (p) => (p[9] ? `<b>Viene del periodo 2021-2026</b> · en el portal, a nombre de «${esc(p[4])}»` : esc(p[4]));
-  const avisoAnterior = (a, f) => (a ? `<p class="aviso-anterior"><b>Viene del periodo 2021-2026.</b> ${a.u ? `Era el <a href="${esc(a.u)}">proyecto ${a.n} del Congreso anterior</a>` : 'Se presentó en el Congreso anterior'}, y la Cámara de Diputados le dio otro número el ${fecha(f)}.${a.pide ? ` Según el título, pidió actualizarlo ${esc(a.pide)}.` : ''} El proponente que da el portal puede no ser quien lo presentó: eso se ve en el expediente original.</p>` : '');
+  // Proyectos del Congreso 2021-2026 que siguen en este periodo. fila[9]: quién los presentó entonces (1 si no se sabe). El portal
+  // les pone otro proponente: casi siempre «PODER EJECUTIVO», porque la Presidencia los devolvió con observaciones.
+  const autorOriginal = (p) => (p[9] === 1 ? '' : p[9]);
+  const quienPropone = (p) => (p[9] ? `<b>Viene del periodo 2021-2026</b> · ${p[9] === 1 ? `en el portal, a nombre de «${esc(p[4])}»` : `proponente original: ${esc(p[9])}`}` : esc(p[4]));
+  const firmanAhora = (p, n) => (p[6] ? ` · ${p[9] ? 'lo firman ahora: ' : ''}${esc(n ? corto(p[6], n) : p[6])}` : '');
+  function avisoAnterior(a, p) {
+    if (!a) return '';
+    const antes = a.u ? `<a href="${esc(a.u)}">proyecto ${a.n} del Congreso anterior</a>` : 'un proyecto del Congreso anterior';
+    const juntos = a.ac ? `, que se tramitó junto con ${a.ac === 1 ? 'otro proyecto' : `otros ${a.ac} proyectos`}` : '';
+    const paso = a.obs ? `Se aprobó como ley y la Presidencia la devolvió con observaciones el ${fecha(a.obs)}. La Cámara de Diputados la registró como iniciativa nueva el ${fecha(p[2])}.`
+      : `La Cámara de Diputados le dio otro número el ${fecha(p[2])}${a.pide ? `, a pedido de ${esc(a.pide)}, según el título` : ''}.`;
+    return `<div class="aviso-anterior"><p><b>Viene del periodo 2021-2026.</b> ${a.q ? `Proponente original: <b>${esc(a.q)}</b>, el ${fecha(a.f)}. Era el ${antes}${juntos}.` : `Era el ${antes}.`} ${paso}</p>
+      ${a.q && norm(a.p) === norm(p[4]) ? '' : `<p class="meta">En el portal figura a nombre de «${esc(p[4])}»${a.q ? '' : ', que puede no ser quien lo presentó'}.</p>`}</div>`;
+  }
   const cargarProyectos = async (c) => listas[c] || (listas[c] = await fetch(`datos/${c}-proyectos.json`, { cache: 'no-cache' }).then((r) => r.json()));
   async function contenidoProyectos(c, q0 = '', m0 = '') {
     const [d, L, M] = await Promise.all([cargar(c), cargarProyectos(c), cargarMaterias()]);
@@ -1688,9 +1699,9 @@
       if (q0) q.value = q0;
       const pintar = () => {
         const t = norm(q.value.trim()), e = est.value, m = mat?.value || '', o = per?.value || '';
-        const hall = L.proyectos.filter((p) => (!o || String(p[9]) === o) && (!e || p[3] === e) && (!m || tieneMateria(M, p[0], m)) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${p[4]}`).includes(t)));
+        const hall = L.proyectos.filter((p) => (!o || (o === '1') === !!p[9]) && (!e || p[3] === e) && (!m || tieneMateria(M, p[0], m)) && (!t || norm(`${p[0]} ${p[1]} ${p[5]} ${p[6]} ${autorOriginal(p) || p[4]}`).includes(t)));
         caja.innerHTML = `<p class="meta">${hall.length} de ${L.proyectos.length} proyectos</p>
-          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a>${materiasFila(M, p[0]) || '<br>'}<span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${quienPropone(p)}${p[6] ? ' · ' + esc(corto(p[6], 160)) : ''}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+          <div class="tabla"><table><thead><tr><th class="n">N.º</th><th>Presentado</th><th>Título</th><th>Estado en SPLEY</th><th>Votaciones</th></tr></thead><tbody>${hall.map((p) => `<tr><td class="n"><a href="${enlaceIni('pl', p[0])}">${p[1]}</a></td><td>${fecha(p[2])}</td><td><a href="${enlaceIni('pl', p[0])}">${esc(corto(legible(p[5]), 260))}</a>${materiasFila(M, p[0]) || '<br>'}<span class="meta">${p[8] ? '<b>Con texto sustitutorio</b> · ' : ''}${quienPropone(p)}${firmanAhora(p, 160)}</span></td><td>${esc(p[3])}</td><td>${p[7].map((id) => d.porId[id]).filter(Boolean).map((x) => `<a href="#/${c}/v/${x.id}">${fecha(x.fecha).replace(/ de 20\d\d$/, '')}, ${x.hora}</a>`).join('<br>') || '<span class="meta">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
         pag.aplicar([...caja.querySelectorAll('tbody tr')], true);
       };
       q.addEventListener('input', pintar); est.addEventListener('change', pintar); mat?.addEventListener('change', pintar); per?.addEventListener('change', pintar); pintar();
@@ -1699,7 +1710,7 @@
     return `${titulo('h2', `Lista <span class="meta">(${L.proyectos.length.toLocaleString(NUM)})</span>`,
       `<p>Proyectos del periodo 2026–2031 presentados en esta cámara, según el <a href="${SPLEY[c]}">sistema SPLEY</a>. Al abrir un proyecto se ven los hitos de su trámite.</p>
        <p><b>Título</b>: el de la propuesta original. «Con texto sustitutorio» avisa de que el dictamen o el Pleno lo cambiaron por otro: el contenido puede ser distinto.</p>
-       ${previos ? '<p><b>Vienen del periodo 2021-2026</b>: proyectos del Congreso anterior que la Cámara de Diputados siguió tramitando con otro número y otra fecha. Se reconocen porque el título o el expediente lo dicen. El portal pone a la mayoría a nombre del Poder Ejecutivo, aunque casi todos esos los presentaron congresistas; por eso aquí se cuentan aparte.</p>' : ''}
+       ${previos ? '<p><b>Vienen del periodo 2021-2026</b>: proyectos del Congreso anterior que la Cámara de Diputados sigue tramitando con otro número y otra fecha. La mayoría son leyes que la Presidencia devolvió con observaciones: el Reglamento del Congreso manda tramitarlas como iniciativas nuevas y el portal las pone a nombre del Poder Ejecutivo. Aquí figura quién presentó cada uno, según su expediente original.</p>' : ''}
        ${M ? '<p><b>Materias</b>: de qué trata cada proyecto, según su título. Las asigna un programa; el «?» junto al filtro explica cómo y cuánto acierta.</p>' : ''}
        <p><b>Votaciones</b>: las del Pleno cuyo asunto cita el número del proyecto.</p>`)}
       <p class="meta">Fuente: <a href="${SPLEY[c]}">sistema SPLEY</a> · lectura del ${leido(L.actualizado)}</p>
@@ -1764,9 +1775,9 @@
     const orden = { clase: x.clases, etapa: x.etapas };
     const estado = { agr: 'clase', des: '', pct: false, ord: '', mat: '', ban: '' };
     const MINIMO = 5;  // para ordenar por porcentaje: con menos iniciativas, un 100 % no dice nada
-    const previos = new Set((x.ant || []).map((k) => x.filas[k]));
+    const previos = new Map((x.ant || []).map(([k, quien]) => [x.filas[k], quien ? `Del periodo 2021-2026: ${quien}` : DEL_PERIODO_ANTERIOR]));
     const deBancada = (f, color = {}) => {
-      if (previos.has(f)) return DEL_PERIODO_ANTERIOR;
+      if (previos.has(f)) return previos.get(f);
       const bs = [...new Set(f[f.length - 1].map((i) => d.parlamentarios[i].bancada).filter(Boolean))];
       const k = bs.length === 1 ? nombreSigla(d, bs[0]) : bs.length > 1 ? 'Varias bancadas'
         : moc ? 'Sin autor identificado' : `Sin autor parlamentario: ${x.proponentes[f[2]]}`;
@@ -1841,7 +1852,7 @@
           tipo: moc ? 'Tipo que da el portal de mociones.' : `Tipo indicativo, deducido del título con reglas fijas (${esc(x.regla_tipo || '')}).`,
           etapa: moc ? 'Etapa: agrupa el estado del portal («Tramitada o leída»: el destino habitual de los saludos).' : 'Etapa: agrupa el estado del SPLEY.',
           estado: moc ? 'Estado actual en el portal de mociones.' : 'Estado actual en el SPLEY.',
-          bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ` Sin autor parlamentario: el proponente que da el SPLEY.${previos.size ? ` «${DEL_PERIODO_ANTERIOR}»: los que Diputados siguió tramitando con otro número; van aparte porque el proponente del portal no es quien los presentó.` : ''}`} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
+          bancada: `Bancada actual (la de la última acta) ${moc ? 'de los autores' : 'del autor principal'}; si son de varias bancadas, «Varias bancadas».${moc ? '' : ` Sin autor parlamentario: el proponente que da el SPLEY.${previos.size ? ` «Del periodo 2021-2026»: los que Diputados sigue tramitando con otro número, por quien los presentó entonces.` : ''}`} Cada ${moc ? 'moción' : 'proyecto'} cuenta una vez.`,
           materia: AYUDA_MATERIAS.replace(/^<p>|<\/p>$/g, ''),
           parl: `${moc ? 'Autores de cada moción (los marcados «(P)» en el portal): una moción con varios autores cuenta para cada uno.' : 'Autor principal según el SPLEY.'} Se muestran los 20 primeros según el orden elegido.`,
         };
@@ -1870,7 +1881,7 @@
     const lista = (attr, etq, todas, ops) => `<label class="meta">${etq} <select data-${attr}><option value="">${todas}</option>${ops.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}</select></label>`;
     const az = (a, b) => a.localeCompare(b, 'es');
     // Bancadas por nombre y, al final, «Varias bancadas» y los proponentes que no son parlamentarios.
-    const bancadas = mat ? [...new Set(x.filas.map((f) => deBancada(f)))].sort((a, b) => /^(Varias|Sin autor|Vienen)/.test(a) - /^(Varias|Sin autor|Vienen)/.test(b) || az(a, b)) : [];
+    const bancadas = mat ? [...new Set(x.filas.map((f) => deBancada(f)))].sort((a, b) => /^(Varias|Sin autor|Vienen|Del periodo)/.test(a) - /^(Varias|Sin autor|Vienen|Del periodo)/.test(b) || az(a, b)) : [];
     return `<div class="estadisticas" id="${id}">
       <div class="botones-fila"><span class="meta">Agrupar por</span>${grupo('agr', mat ? [AGRUPAR[0], ['materia', 'Materia'], ...AGRUPAR.slice(1)] : AGRUPAR, 'Agrupar por')}</div>
       <div class="botones-fila"><span class="meta">Desglosar por</span>${grupo('des', DESGLOSAR, 'Desglosar por')}${grupo('pct', [['0', 'Cifras'], ['1', 'Porcentaje']], 'Mostrar')}
@@ -1885,7 +1896,7 @@
     modo = modo || 'voto';
     const mapaDeb = vot && debIdx && debIdx.votos ? debIdx.votos[e.id] : null;
     const proys = e.proyectos.map((p) => proyectos[p]
-      ? `<li><b><a href="${enlaceIni('pl', p)}">${esc(p)}</a></b>: ${esc(corto(proyectos[p].titulo, 260))}<br><span class="meta">${proyectos[p].ant ? `Viene del periodo 2021-2026; con este número desde el ${fecha(proyectos[p].fecha)}` : `Presentado el ${fecha(proyectos[p].fecha)} por ${esc(proyectos[p].proponente)}`} · Estado en SPLEY: ${esc(proyectos[p].estado)}</span></li>` : '').join('');
+      ? `<li><b><a href="${enlaceIni('pl', p)}">${esc(p)}</a></b>: ${esc(corto(proyectos[p].titulo, 260))}<br><span class="meta">${proyectos[p].ant ? `Viene del periodo 2021-2026${proyectos[p].ant.q ? `; proponente original: ${esc(proyectos[p].ant.q)}` : ''}; con este número desde el ${fecha(proyectos[p].fecha)}` : `Presentado el ${fecha(proyectos[p].fecha)} por ${esc(proyectos[p].proponente)}`} · Estado en SPLEY: ${esc(proyectos[p].estado)}</span></li>` : '').join('');
     if (vot) despues.push(ponerBarras);
     if (mapaDeb) despues.push(async () => {
       const caja = document.getElementById('evento-debate');
@@ -3036,7 +3047,7 @@
         <h3>Votaciones</h3><p>Sí, No, Abstención, sin respuesta, ausente o licencia. Los votos consolidan el registro electrónico y las constancias nominales de voto del acta o del reporte.</p>
       </div><div>
         <h3>Coincidencia y coordenadas</h3><p><b>Coincidencia con la bancada</b>: votos iguales a la mayoría del resto de su bancada, sobre las votaciones en que votó Sí, No o Abstención. <b>Coordenadas parlamentarias</b>: la distancia es 1 menos la proporción de votaciones en que dos parlamentarios votaron igual, entre las votaciones informativas que ambos votaron; solo se calculan los meses con al menos 10 de esas votaciones y, con menos de ${POCAS_VOTACIONES}, el mapa lleva un aviso porque las posiciones son menos estables.</p>
-        <h3>Iniciativas</h3><p>Proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> y mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. El tipo del proyecto es una clasificación indicativa del título. La bancada proponente es la actual, no necesariamente la que tenía al presentar la iniciativa. Los proyectos del periodo 2021-2026 que Diputados siguió tramitando con otro número se cuentan aparte: el portal pone a la mayoría a nombre del Poder Ejecutivo, aunque casi todos esos los presentaron congresistas.</p>
+        <h3>Iniciativas</h3><p>Proyectos de ley del <a href="https://wb2server.congreso.gob.pe/spley-portal/">SPLEY</a> y mociones del <a href="https://wb2server.congreso.gob.pe/smociones-portal/">portal de mociones</a>. El tipo del proyecto es una clasificación indicativa del título. La bancada proponente es la actual, no necesariamente la que tenía al presentar la iniciativa. Los proyectos del periodo 2021-2026 que Diputados siguió tramitando con otro número se cuentan aparte, con el proponente de su expediente original: el portal pone a la mayoría a nombre del Poder Ejecutivo porque son leyes que la Presidencia devolvió con observaciones.</p>
         ${M ? `<h3>Materias de los proyectos</h3>${AYUDA_MATERIAS}` : ''}
         <h3>Visitas</h3><p>Ingresos registrados en el <a href="https://wb2server.congreso.gob.pe/regvisitastransparencia/">registro de visitas del Congreso</a>: el edificio y la persona o unidad visitada. No dicen qué se trató ni prueban influencia. Las variantes de una misma entidad se unen; los visitantes homónimos se suman.</p>
       </div></div>
@@ -4023,7 +4034,7 @@
     });
     Object.entries(busqueda.datos.Ls).forEach(([c, L]) => {
       [...L.proyectos, ...(c === 'senado' ? L.congreso || [] : [])].forEach((p) => {
-        if (norm(`${p[1]} ${p[5]} ${p[4]} ${p[6] || ''}`).includes(t)) {
+        if (norm(`${p[1]} ${p[5]} ${autorOriginal(p) || p[4]} ${p[6] || ''}`).includes(t)) {
           proys.push(`<a class="bus__item" href="${enlaceIni('pl', p[0])}"><span class="bus__t">${esc(corto(legible(p[5]), 120))}</span><span class="bus__m">${/-CR$/.test(p[0]) ? 'Congreso en conjunto' : CAMARAS[c]} · Proyecto ${p[1]}/2026 · ${esc(p[3])}</span></a>`);
         }
       });

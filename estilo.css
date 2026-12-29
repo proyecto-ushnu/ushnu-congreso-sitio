@@ -440,7 +440,8 @@ th[aria-sort="descending"] .orden span::after { content: '↓'; opacity: 1; }
 th.n .orden { flex-direction: row-reverse; }
 /* Similitud con pocos datos: sin color ni porcentaje, solo el número */
 .matriz td.insuf { background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0,0,0,.04) 4px 8px); color: #6b6b6b; }
-.aviso-anterior { background: #eef0f7; border-left: 4px solid var(--azul); padding: .5em .75em; font-size: .92em; line-height: var(--lh-ui); }
+.aviso-anterior { margin: 1em 0; background: #eef0f7; border-left: 4px solid var(--azul); padding: .5em .75em; font-size: .92em; line-height: var(--lh-ui); }
+.aviso-anterior p { margin: 0; } .aviso-anterior p + p { margin-top: .3em; }
 .aviso-datos { background: #fff3cd; color: #5c4400; padding: .5em .75em; border-radius: var(--radio-md); font-size: .92em; line-height: var(--lh-ui); }
 
 /* Lista de comisiones: el desglose de sesiones y votaciones se muestra a pedido («Ver el desglose…»). */

@@ -165,7 +165,8 @@
   const FUENTE_RES = { diario: 'el Diario de los Debates', presidencia: 'la Presidencia de la sesión, según el Diario de los Debates',
     portal: 'el portal de mociones', spley: 'el expediente del SPLEY' };
   const SIN_DECLARAR = '<span class="etq" title="Se muestra solo el recuento: tener más votos a favor que en contra no basta, porque puede exigirse otra mayoría">resultado no declarado por la fuente</span>';
-  const declarada = (r, fuente, adm) => `<b class="desenlace ${r === 'aprobado' ? 'si' : 'no'}" title="Resultado declarado por ${esc(fuente)}">${r === 'aprobado' ? (adm ? 'Admitida' : 'Aprobada') : adm ? 'No admitida' : 'Rechazada'}</b>`;
+  const textoResultado = (r, adm) => (r === 'aprobado' ? (adm ? 'Admitida' : 'Aprobada') : adm ? 'No admitida' : 'Rechazada');
+  const declarada = (r, fuente, adm) => `<b class="desenlace ${r === 'aprobado' ? 'si' : 'no'}" title="Resultado declarado por ${esc(fuente)}">${textoResultado(r, adm)}</b>`;
   const desenlace = (e) => (e.res ? declarada(e.res.r, FUENTE_RES[e.res.f], e.res.adm) : SIN_DECLARAR);
   // Lo que el Diario dice de otra manera (`diario.d`): no se usa como declaración, pero se enseña.
   const AVISO_DIARIO = {
@@ -973,8 +974,9 @@
   // Rankings (rankings.js): el bloque de Análisis y la página con la lista completa.
   const datosRankings = {};
   async function moduloRankings(d) {
-    const [M, R] = await Promise.all([import('./rankings.js?v=20261231d'),
-      (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null))]);
+    const [M, datos, lista] = await Promise.all([import('./rankings.js?v=20261231e'),
+      (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)), cargarProyectos(d.c).catch(() => null)]);
+    const R = { ...datos, lista };
     // Las votaciones informativas de todo el periodo, las mismas de la matriz de bancadas al abrir Análisis.
     const cohesion = () => {
       if (d.cohesionTodo) return d.cohesionTodo;
@@ -982,7 +984,7 @@
       return (d.cohesionTodo = { ...coincidencias(d, vots), vots });
     };
     const fichas = (x, clase) => fichasEstadisticas(x, clase, (f) => [...new Set(f[f.length - 1].map((i) => x.parlamentarios[i].bancada).filter(Boolean))].map((s) => nombreSigla(x, s)).join(', '));
-    return { M, R, u: { R, CAMARAS, REL_TXT, MINIMO_ASISTENCIA, conteoAsistencia, cohesion, mayorias, fichas, esc, miles, pct, tasa, fecha, corto, legible, pdf, ayuda, titulo, migas, sigla, nombreSigla, nombreVisita, paginador, alPresidir, enlaceAlDiario } };
+    return { M, R, u: { R, CAMARAS, REL_TXT, VOTO, cuenta, mayoria, mismaLista, textoResultado, enlaceIni, fechaLima, MINIMO_ASISTENCIA, conteoAsistencia, cohesion, mayorias, fichas, esc, miles, pct, tasa, fecha, corto, legible, pdf, ayuda, titulo, migas, sigla, nombreSigla, nombreVisita, paginador, alPresidir, enlaceAlDiario } };
   }
   async function rankings(d) {
     try {

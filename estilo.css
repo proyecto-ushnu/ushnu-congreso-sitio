@@ -1084,6 +1084,7 @@ main details.fase summary { margin: 0; }
 .rk > .meta { margin: 6px 0 0; }
 .rk-pie { display: flex; justify-content: space-between; align-items: baseline; margin: auto 0 0; padding-top: 10px; }
 .rk-detalle .est-lista { margin-top: 14px; }
+@media (max-width: 480px) { .rk-quien button, .rk-quien a.boton { padding-inline: 9px; white-space: normal; line-height: 1.2; overflow-wrap: normal; word-break: normal; text-align: center; } }
 tr.rk-fila td { background: #fafafc; }
 tr.rk-fila .est-lista { position: sticky; left: 10px; width: min(100%, calc(100vw - 64px)); max-width: 760px; box-sizing: border-box; }
 @media (max-width: 900px) { .rk-tres { grid-template-columns: minmax(0, 1fr); } .rk:nth-child(n + 2) { display: none; } }

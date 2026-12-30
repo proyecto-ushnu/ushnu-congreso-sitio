@@ -1067,3 +1067,24 @@ main details.fase summary { margin: 0; }
 .com__pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .com__herr { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 6px; font-size: .88rem; }
 .com__herr label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+
+/* Rankings (rankings.js): tres gráficos juntos o, si no caben, uno */
+.rk-tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.rk { display: flex; flex-direction: column; padding: 14px 16px; background: #fff; border: 1px solid var(--linea); border-radius: var(--radio-md); }
+.rk h3 { margin: 12px 0 8px; }
+.rk-sel select { width: 100%; font: inherit; padding: 5px 6px; }
+.rk-lista { list-style: none; margin: 0; padding: 0; }
+.rk-lista > li { display: grid; grid-template-columns: 1.6em minmax(0, 1fr) auto; gap: 3px 6px; align-items: baseline; padding: 6px 4px; margin: 0 -4px; border-radius: var(--radio-sm); cursor: pointer; }
+.rk-lista > li.activa { box-shadow: -3px 0 0 var(--amarillo); }
+.rk-lista .barra { grid-column: 2 / -1; height: 9px; }
+.rk-lista > li:hover .barra { box-shadow: 0 0 0 2px var(--amarillo); }
+.rk-lista .est-lista { grid-column: 1 / -1; cursor: auto; }
+.rk-p { color: var(--gris); font-variant-numeric: tabular-nums; }
+.rk-v { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rk > .meta { margin: 6px 0 0; }
+.rk-pie { display: flex; justify-content: space-between; align-items: baseline; margin: auto 0 0; padding-top: 10px; }
+.rk-detalle .est-lista { margin-top: 14px; }
+tr.rk-fila td { background: #fafafc; }
+tr.rk-fila .est-lista { position: sticky; left: 10px; width: min(100%, calc(100vw - 64px)); max-width: 760px; box-sizing: border-box; }
+@media (max-width: 900px) { .rk-tres { grid-template-columns: minmax(0, 1fr); } .rk:nth-child(n + 2) { display: none; } }
+@media (max-width: 600px) { .rk-v .est-ver { min-height: 32px; } }

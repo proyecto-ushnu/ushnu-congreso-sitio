@@ -966,8 +966,35 @@
     const d = await cargar(c);
     return `${migas(c)}
       <h1>${CAMARAS[c]}: Análisis</h1>
-      ${await mapa(c, wid, vistaCoord, par, div)}
+      ${await mapa(c, wid, vistaCoord, par, div, await rankings(d))}
       ${await seccionTiemposKm(c, d)}`;
+  }
+
+  // Rankings (rankings.js): el bloque de Análisis y la página con la lista completa.
+  const datosRankings = {};
+  async function moduloRankings(d) {
+    const [M, R] = await Promise.all([import('./rankings.js?v=20261231d'),
+      (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null))]);
+    // Las votaciones informativas de todo el periodo, las mismas de la matriz de bancadas al abrir Análisis.
+    const cohesion = () => {
+      if (d.cohesionTodo) return d.cohesionTodo;
+      const w = d.alianzas[0], vots = w ? d.votaciones.filter((e) => e.info && e.fecha >= w.desde && e.fecha <= w.hasta) : [];
+      return (d.cohesionTodo = { ...coincidencias(d, vots), vots });
+    };
+    const fichas = (x, clase) => fichasEstadisticas(x, clase, (f) => [...new Set(f[f.length - 1].map((i) => x.parlamentarios[i].bancada).filter(Boolean))].map((s) => nombreSigla(x, s)).join(', '));
+    return { M, R, u: { R, CAMARAS, REL_TXT, MINIMO_ASISTENCIA, conteoAsistencia, cohesion, mayorias, fichas, esc, miles, pct, tasa, fecha, corto, legible, pdf, ayuda, titulo, migas, sigla, nombreSigla, nombreVisita, paginador, alPresidir, enlaceAlDiario } };
+  }
+  async function rankings(d) {
+    try {
+      const { M, R, u } = await moduloRankings(d);
+      despues.push(() => M.montarBloque(d, R, u));
+      return M.bloque(d, R, u);
+    } catch (err) { console.error(err); return ''; }  // sin el módulo, Análisis sigue como siempre
+  }
+  async function rankingsVista(c, arg, modo) {
+    const d = await cargar(c), { M, R, u } = await moduloRankings(d), { html, montar } = M.pagina(d, R, arg, modo, u);
+    despues.push(montar);
+    return html;
   }
 
   async function sesiones(c) {
@@ -4124,7 +4151,10 @@
       ${visitasTops(d, k)}`;
   }
 
-  function inasistencias(d) {
+  // Faltas de cada parlamentario, por llamado y por jornada: las usan Asistencia y los rankings.
+  const MINIMO_ASISTENCIA = { llamado: 10, sesion: 3 };
+  function conteoAsistencia(d) {
+    if (d.conteoAsis) return d.conteoAsis;
     const asis = d.eventos.filter(ordinaria);
     const ses = (e) => e.ses || e.fecha; // dos sesiones el mismo día se distinguen por su PDF (matutina, vespertina, solemne)
     const dias = [...new Set(asis.map(ses))];
@@ -4133,27 +4163,32 @@
     // faltó (ausente en todos) o con licencia (solo licencias). Las constancias del acta ya vienen aplicadas.
     const total = Object.fromEntries(dias.map((f) => [f, { a: 0, q: 0, l: 0, n: 0 }]));
     const filas = d.parlamentarios.map((m, i) => {
-      const ll = { a: 0, l: 0, n: 0 }, se = { a: 0, q: 0, l: 0, n: 0 };
+      const ll = { a: 0, l: 0, n: 0 }, se = { a: 0, q: 0, l: 0, n: 0 }, faltas = { jornada: [], llamado: [] };
       for (const f of dias) {
         let p = 0, a = 0, l = 0;
         for (const e of asis) {
           if (ses(e) !== f) continue;
           const v = e.v[i];
           if (v === '-') continue;
-          if (v === 'a') a++; else if (LICENCIA.includes(v)) l++; else p++;
+          if (v === 'a') { a++; faltas.llamado.push(e); } else if (LICENCIA.includes(v)) l++; else p++;
         }
         ll.a += a; ll.l += l; ll.n += p + a + l;
         if (!p && !a && !l) continue;
         const k = a && p ? 'q' : a ? 'a' : !p ? 'l' : '';
         se.n++; total[f].n++;
         if (k) { se[k]++; total[f][k]++; }
+        if (k === 'a') faltas.jornada.push(f);
       }
-      return { m, llamado: ll, sesion: se };
+      return { m, llamado: ll, sesion: se, faltas };
     });
+    return (d.conteoAsis = { asis, dias, total, filas });
+  }
+
+  function inasistencias(d) {
+    const { asis, dias, total, filas } = conteoAsistencia(d);
     // Porcentaje sobre lo que le tocó (quien se incorporó después tiene menos); con menos del mínimo no entra.
-    const MINIMO = { llamado: 10, sesion: 3 };
     const orden = (u, pct) => filas.map((f) => ({ m: f.m, q: 0, ...f[u], parc: f.sesion.q }))
-      .filter((f) => !pct || f.n >= MINIMO[u])
+      .filter((f) => !pct || f.n >= MINIMO_ASISTENCIA[u])
       .sort((x, y) => (pct ? (y.a / y.n - x.a / x.n) || (y.q / y.n - x.q / x.n) : (y.a - x.a) || (y.q - x.q)) || (y.l - x.l))
       .slice(0, 15);
     const lista = (u, enPct) => {
@@ -4299,7 +4334,7 @@
     }).catch((err) => console.error(err));  // sin el módulo queda la matriz de siempre
   }
 
-  async function mapa(c, wid, vistaCoord, par, div) {
+  async function mapa(c, wid, vistaCoord, par, div, antes = '') {
     const d = await cargar(c);
     const ws = d.alianzas;
     const w = ws.find((x) => x.id === wid) || ws[0];
@@ -4313,6 +4348,7 @@
     const selDim = met === 'wnominate' ? '' : [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
     if (w) despues.push(() => { montarCoordenadas(d, w, met, dims, votosVentana(d, w)); montarCoincidencias(d, vots, co, par, div); });
     return `${w ? resumenAnalisis(d, w, vots, co) : ''}
+      ${antes}
       <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 10. Con menos de ${POCAS_VOTACIONES} el mapa lleva un aviso: las posiciones son menos estables.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
@@ -4531,7 +4567,7 @@
     const [c, sec = '', arg, modo, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     document.querySelectorAll('[data-cam]').forEach((a) => a.classList.toggle('activo', a.dataset.cam === c));
     const cam = CAMARAS[c] ? c : '';
-    const seccion = { sesion: 'votaciones', v: 'votaciones', p: 'parlamentarios', bancadas: 'parlamentarios', estado: 'datos', proyectos: 'iniciativas', mociones: 'iniciativas' }[sec] ?? sec;
+    const seccion = { sesion: 'votaciones', v: 'votaciones', p: 'parlamentarios', bancadas: 'parlamentarios', estado: 'datos', proyectos: 'iniciativas', mociones: 'iniciativas', rankings: '' }[sec] ?? sec;
     const legacyComp = ((sec === 'parlamentarios' || sec === 'bancadas') || sec === 'mapa' || sec === 'analisis') && arg === 'composicion';
     const esComp = sec === 'composicion' || legacyComp;
     const esAnalisis = !esComp && (sec === '' || sec === 'analisis' || sec === 'mapa');
@@ -4560,6 +4596,7 @@
       else if (sec === 'comisiones') html = await comisiones(c, arg, modo, extra);
       else if (sec === 'analisis' || sec === 'mapa') html = await resumen(c, arg, modo, extra, extra2);
       else if (sec === 'visitas') html = await visitasVista(c, arg, modo);
+      else if (sec === 'rankings') html = await rankingsVista(c, arg, modo);
       else html = noHay();
     } catch (err) {
       html = `<h1>No se pudieron cargar los datos</h1><p>${esc(err.message)}</p>`;
@@ -4605,6 +4642,7 @@
     const vista = (sec === 'mapa' || sec === 'analisis') && arg !== 'composicion' ? c + 'mapa'
       : sec === 'composicion' || ((sec === 'mapa' || sec === 'analisis') && arg === 'composicion') ? c + 'composicion'
       : sec === 'comisiones' && arg && modo !== 'v' ? c + sec + arg
+      : sec === 'rankings' ? c + sec
       : sec === 'p' ? c + 'p' + arg : location.hash.replace(/\/(voto|bancada)$/, '');
     if (vista !== ultimaVista) { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }
     ultimaVista = vista;

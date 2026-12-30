@@ -4,7 +4,7 @@ const DESTINO = localStorage.getItem('ushnuAvisos') || 'https://proyecto-ushnu.o
 const CORREO = 'direccion@proyecto-ushnu.org';
 const ANCHO_MAX = 1600; // px de la captura que se envía
 
-let dlg, f, lienzo, base, marcas = [], trazo = null;
+let dlg, f, lienzo, base, marcas = [], trazo = null, lazo = null, herramienta = 'marcar', historia = [];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -12,7 +12,8 @@ function crear() {
   dlg = document.createElement('dialog');
   dlg.className = 'com';
   dlg.setAttribute('aria-labelledby', 'com-t');
-  const capturable = !!navigator.mediaDevices?.getDisplayMedia;
+  // Solo donde se puede comprobar que lo compartido es esta misma pestaña (CropTarget: Chrome, Edge y afines, en computadora).
+  const capturable = !!navigator.mediaDevices?.getDisplayMedia && 'CropTarget' in window;
   dlg.innerHTML = `
     <form method="dialog" class="com__f" novalidate>
       <div class="com__cab">
@@ -31,14 +32,18 @@ function crear() {
       <div class="com__lab">Captura de pantalla <span class="com__opc">(opcional)</span></div>
       <div class="com__cap">
         <div class="com__cap-btns">
-          ${capturable ? '<button type="button" class="com__b" data-capturar>Capturar esta pantalla</button>' : ''}
+          ${capturable ? '<button type="button" class="com__b" data-capturar>Capturar esta página</button>' : ''}
           <label class="com__b">Subir una imagen<input type="file" accept="image/png,image/jpeg,image/webp" data-archivo hidden></label>
         </div>
-        <p class="com__ayuda">También puedes pegar una imagen aquí (Ctrl+V o ⌘V).${capturable ? ' Al capturar, elige esta pestaña.' : ''}</p>
+        <p class="com__ayuda">${capturable ? 'Solo se captura esta página del observatorio, nunca otras pestañas ni ventanas. ' : ''}También puedes pegar una imagen aquí (Ctrl+V o ⌘V).</p>
         <div class="com__vista" hidden>
-          <canvas aria-label="Captura que se enviará. Arrastra sobre ella para marcar una zona."></canvas>
-          <p class="com__ayuda">Arrastra sobre la imagen para marcar lo que quieres señalar.
-            <button type="button" class="boton-texto" data-deshacer>Deshacer marca</button> ·
+          <div class="com__herr" role="radiogroup" aria-label="Qué hace el ratón sobre la captura">
+            <label><input type="radio" name="herr" value="marcar" checked> Marcar un recuadro</label>
+            <label><input type="radio" name="herr" value="recortar"> Recortar a mano alzada</label>
+          </div>
+          <canvas aria-label="Captura que se enviará. Arrastra sobre ella para marcar una zona o recortarla."></canvas>
+          <p class="com__ayuda">Para enviar solo una parte, elige «Recortar a mano alzada» y rodéala: lo de fuera se borra.
+            <button type="button" class="boton-texto" data-deshacer>Deshacer</button> ·
             <button type="button" class="boton-texto" data-quitar>Quitar captura</button></p>
         </div>
       </div>
@@ -61,7 +66,7 @@ function crear() {
   dlg.addEventListener('click', (ev) => {
     if (ev.target === dlg || ev.target.closest('[data-cerrar]')) dlg.close();
     if (ev.target.closest('[data-capturar]')) capturar();
-    if (ev.target.closest('[data-deshacer]')) { marcas.pop(); dibujar(); }
+    if (ev.target.closest('[data-deshacer]')) deshacer();
     if (ev.target.closest('[data-quitar]')) quitar();
   });
   dlg.querySelector('[data-archivo]').addEventListener('change', (ev) => { const a = ev.target.files[0]; if (a) cargarArchivo(a); ev.target.value = ''; });
@@ -70,6 +75,7 @@ function crear() {
     if (it) { ev.preventDefault(); cargarArchivo(it.getAsFile()); }
   });
   f.addEventListener('submit', (ev) => { ev.preventDefault(); enviar(); });
+  f.addEventListener('change', (ev) => { if (ev.target.name === 'herr') herramienta = ev.target.value; });
   marcar();
 }
 
@@ -84,7 +90,18 @@ async function capturar() {
   dlg.close();
   let flujo;
   try {
-    flujo = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'browser' }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
+    flujo = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: 'browser' }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include',
+      surfaceSwitching: 'exclude', monitorTypeSurfaces: 'exclude', systemAudio: 'exclude',
+    });
+    // cropTo solo acepta un elemento de la pestaña que se está compartiendo: si falla, el lector eligió otra cosa.
+    const [pista] = flujo.getVideoTracks();
+    try {
+      if (pista.getSettings().displaySurface !== 'browser') throw new Error();
+      await pista.cropTo(await CropTarget.fromElement(document.body));
+    } catch {
+      throw Object.assign(new Error(), { name: 'OtraSuperficie' });
+    }
     const v = document.createElement('video');
     v.muted = true; v.srcObject = flujo;
     await v.play();
@@ -95,7 +112,8 @@ async function capturar() {
     ponerBase(c);
   } catch (e) {
     abrir();
-    if (e?.name !== 'NotAllowedError') aviso('No se pudo capturar la pantalla. Puedes subir una imagen o pegarla.', true);
+    if (e?.name === 'OtraSuperficie') aviso('Solo se puede capturar esta página del observatorio. Lo que elegiste se descartó sin verse ni enviarse.', true);
+    else if (e?.name !== 'NotAllowedError') aviso('No se pudo capturar la página. Puedes subir una imagen o pegarla.', true);
     return;
   } finally {
     flujo?.getTracks().forEach((t) => t.stop());
@@ -117,7 +135,7 @@ function ponerBase(src) {
   base = document.createElement('canvas');
   base.width = Math.round(w * k); base.height = Math.round(h * k);
   base.getContext('2d').drawImage(src, 0, 0, base.width, base.height);
-  marcas = [];
+  marcas = []; historia = [];
   lienzo.width = base.width; lienzo.height = base.height;
   dlg.querySelector('.com__vista').hidden = false;
   aviso('');
@@ -125,7 +143,7 @@ function ponerBase(src) {
 }
 
 function quitar() {
-  base = null; marcas = [];
+  base = null; marcas = []; historia = [];
   dlg.querySelector('.com__vista').hidden = true;
 }
 
@@ -136,6 +154,35 @@ function dibujar() {
   x.lineWidth = Math.max(3, base.width / 300);
   x.strokeStyle = '#e11d48';
   [...marcas, trazo].filter(Boolean).forEach((r) => x.strokeRect(r.x, r.y, r.w, r.h));
+  if (lazo?.length > 1) {
+    x.save(); x.setLineDash([10, 6]); x.strokeStyle = '#b7791f';
+    x.beginPath(); lazo.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.stroke(); x.restore();
+  }
+}
+
+function deshacer() {
+  const h = historia.pop();
+  if (!h) return;
+  base = h.base; marcas = h.marcas;
+  lienzo.width = base.width; lienzo.height = base.height;
+  dibujar();
+}
+
+// Recorte a mano alzada: queda el contorno trazado, en su recuadro mínimo; lo de fuera se pinta de blanco.
+function recortar(puntos) {
+  const xs = puntos.map((p) => p.x), ys = puntos.map((p) => p.y);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const w = Math.min(base.width, Math.ceil(Math.max(...xs))) - x0, h = Math.min(base.height, Math.ceil(Math.max(...ys))) - y0;
+  if (w < 20 || h < 20) return;
+  historia.push({ base, marcas });
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+  x.beginPath(); puntos.forEach((p, i) => (i ? x.lineTo(p.x - x0, p.y - y0) : x.moveTo(p.x - x0, p.y - y0))); x.closePath(); x.clip();
+  x.drawImage(base, -x0, -y0);
+  base = c; marcas = [];
+  lienzo.width = w; lienzo.height = h;
 }
 
 // Rectángulos para señalar la zona del error.
@@ -145,16 +192,21 @@ function marcar() {
     return { x: (ev.clientX - r.left) * lienzo.width / r.width, y: (ev.clientY - r.top) * lienzo.height / r.height };
   };
   let ini = null;
-  lienzo.addEventListener('pointerdown', (ev) => { ini = punto(ev); lienzo.setPointerCapture(ev.pointerId); });
+  lienzo.addEventListener('pointerdown', (ev) => {
+    ini = punto(ev); lienzo.setPointerCapture(ev.pointerId);
+    if (herramienta === 'recortar') lazo = [ini];
+  });
   lienzo.addEventListener('pointermove', (ev) => {
     if (!ini) return;
     const p = punto(ev);
-    trazo = { x: Math.min(ini.x, p.x), y: Math.min(ini.y, p.y), w: Math.abs(p.x - ini.x), h: Math.abs(p.y - ini.y) };
+    if (lazo) lazo.push(p);
+    else trazo = { x: Math.min(ini.x, p.x), y: Math.min(ini.y, p.y), w: Math.abs(p.x - ini.x), h: Math.abs(p.y - ini.y) };
     dibujar();
   });
   lienzo.addEventListener('pointerup', () => {
-    if (trazo && trazo.w > 6 && trazo.h > 6) marcas.push(trazo);
-    ini = null; trazo = null; dibujar();
+    if (lazo) { if (lazo.length > 4) recortar(lazo); }
+    else if (trazo && trazo.w > 6 && trazo.h > 6) { historia.push({ base, marcas: [...marcas] }); marcas.push(trazo); }
+    ini = null; trazo = null; lazo = null; dibujar();
   });
 }
 

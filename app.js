@@ -4612,6 +4612,6 @@
 
   window.addEventListener('hashchange', rutear);
   montarBuscadorGlobal();
-  document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231a').then((m) => m.abrir()));
+  document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231b').then((m) => m.abrir()));
   rutear();
 })();

@@ -1065,3 +1065,5 @@ main details.fase summary { margin: 0; }
 .com__msg { margin: 6px 0 0; min-height: 1em; font-size: .9rem; }
 .com__msg.es-error { color: #b91c1c; }
 .com__pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.com__herr { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 6px; font-size: .88rem; }
+.com__herr label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }

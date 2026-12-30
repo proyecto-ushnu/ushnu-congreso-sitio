@@ -503,6 +503,11 @@ th.n .orden { flex-direction: row-reverse; }
 .estadisticas .botones { margin: 4px 0; }
 .estadisticas .leyenda { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 10px; font-size: .88rem; }
 .estadisticas .fila-barra b .meta { font-weight: normal; }
+/* «Por miembro», dentro de la etiqueta «Bancada» */
+.estadisticas .botones .por-miembro { background: var(--azul); color: #fff; border-left: 0; margin-left: -1px; padding-left: 0; font-size: .85rem; }
+.estadisticas .botones .por-miembro::before { content: ""; display: inline-block; width: 26px; height: 14px; margin-right: 6px; vertical-align: -2px; border-radius: 7px; border: 1px solid #fff; box-sizing: border-box;
+  background: radial-gradient(circle at 6px 50%, #fff 4px, transparent 4.5px); }
+.estadisticas .botones .por-miembro[aria-checked="true"]::before { background: radial-gradient(circle at 18px 50%, var(--azul) 4px, transparent 4.5px) #fff; }
 .estadisticas .botones button:disabled { color: var(--gris); opacity: .55; cursor: default; }
 .estadisticas .barra.apilada { gap: 1px; }  /* separa colores vecinos parecidos, como los de dos bancadas */
 .est-tabla { margin-top: 12px; }

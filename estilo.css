@@ -1,4 +1,17 @@
 html { overflow-x: clip; }
+.djhv { list-style: none; padding: 0; margin: .25rem 0 0; }
+.trayectoria-djhv h3 { font-size: 1rem; margin: 1.1rem 0 .4rem; color: var(--azul); }
+.djhv-mas summary { cursor: pointer; color: var(--azul); margin: 0 0 .5rem 8rem; }
+.fuentes-tray { padding-left: 1.1rem; }
+.fuentes-tray li { margin: .35rem 0; max-width: 80ch; }
+.djhv li { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1rem; }
+.djhv li > span { color: var(--azul); font-variant-numeric: tabular-nums; }
+.djhv li > div { position: relative; border-left: 2px solid var(--linea); padding: 0 0 1rem 1rem; overflow-wrap: anywhere; }
+.djhv li > div::before { content: ""; position: absolute; left: -5px; top: .45em; width: 8px; height: 8px; border-radius: 50%; background: var(--azul); }
+@media (max-width: 520px) {
+  .djhv li { grid-template-columns: 1fr; gap: .25rem; }
+  .djhv-mas summary { margin-left: 0; }
+}
 :root {
   --azul: #1f2a68;
   --amarillo: #f2c94c;

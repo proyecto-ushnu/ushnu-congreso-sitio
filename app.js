@@ -2821,7 +2821,9 @@
   }
 
   async function trayectoria(d, i, m) {
-    const f = await cargarFicha(d.c);
+    const [f, hoja] = await Promise.all([cargarFicha(d.c),
+      import('./trayectoria.js?v=7').then((t) => t.cargar(d.c, m.id, esc, fecha))
+        .catch(() => ({ cuerpo: '', fuentes: '<li class="meta">No se pudo cargar la hoja de vida electoral.</li>' }))]);
     const fuenteF = `<a href="${esc(m.link)}">ficha oficial</a>${m.ficha_leida ? `, ${leido(m.ficha_leida)}` : ''}`;
     const filas = [
       ['Periodo parlamentario', m.periodo], ['Condición', m.condicion_oficial], ['Representa a', m.representa],
@@ -2833,15 +2835,15 @@
     const cargos = cg ? cg.filas.slice().sort((a, b) => (b.estado === 'Activo') - (a.estado === 'Activo') || b.desde.localeCompare(a.desde)).map((x) => `<tr><td>${esc(x.organo)}<br><span class="meta">${esc(x.tipo)}</span></td><td>${esc(x.cargo)}</td><td>${x.desde ? fecha(x.desde) : '—'}</td><td>${x.hasta ? fecha(x.hasta) : '—'}</td><td>${esc(x.estado)}</td></tr>`).join('') : '';
     const bio = f.bios[m.id];
     return `<h2>Datos oficiales</h2>
-      <div class="tabla"><table><thead><tr><th>Dato</th><th>Valor</th><th>Tipo</th><th>Fuente y fecha</th></tr></thead><tbody>${filas}${tramos}</tbody></table></div>
+      <div class="tabla"><table><thead><tr><th>Dato</th><th>Valor</th><th>Tipo</th><th>Fuente y fecha</th></tr></thead><tbody>${filas}</tbody></table></div>
       <h2>Comisiones y cargos</h2>
       ${cg ? `<div class="tabla"><table><thead><tr><th>Órgano o comisión</th><th>Cargo</th><th>Desde</th><th>Hasta</th><th>Estado</th></tr></thead><tbody>${cargos}</tbody></table></div>
         <p class="meta">Publicado por la cámara en <a href="${esc(cg.url)}">«Cargos» de su ficha</a>, leído el ${leido(cg.leido)}. «Hasta» es el fin previsto del cargo.</p>` : '<p class="meta">La cámara no publica cargos para este parlamentario.</p>'}
-      <h2>Biografía</h2>
-      ${bio ? `<details class="bio"><summary>Biografía publicada por la cámara (${bio.parrafos.length} párrafos) · declarada, no verificada por Ushnu</summary>${bio.parrafos.map((p) => `<p>${esc(p)}</p>`).join('')}<p class="meta">Fuente: <a href="${esc(bio.link)}">ficha oficial</a>, modificada el ${leido(bio.modificado)}.</p></details>`
-        : '<p class="meta">La cámara no publica biografía de este parlamentario (en esta cámara la tienen ${d.parlamentarios.filter((x) => x.bio).length} de ${d.parlamentarios.length}). Ushnu no construye biografías por inferencia.</p>'}
-      <h2>Formación y experiencia</h2>
-      <p class="meta">Todavía no se incorporan. La fuente prevista es la hoja de vida que cada candidato declaró al JNE (información declarada por el candidato, no verificada); falta comprobar el cruce de identidades sin usar el DNI, que no se publica.</p>`;
+      ${tramos ? `<h2>Grupo parlamentario en las actas</h2><div class="tabla"><table><thead><tr><th>Dato</th><th>Grupo y periodo observado</th><th>Tipo</th><th>Fuente</th></tr></thead><tbody>${tramos}</tbody></table></div>` : ''}
+      <div class="trayectoria-djhv">${hoja.cuerpo}</div>
+      ${bio ? `<h2>Biografía</h2><details class="bio"><summary>Biografía publicada por la cámara (${bio.parrafos.length} párrafos) · declarada, no verificada por Ushnu</summary>${bio.parrafos.map((p) => `<p>${esc(p)}</p>`).join('')}<p class="meta">Fuente: <a href="${esc(bio.link)}">ficha oficial</a>, modificada el ${leido(bio.modificado)}.</p></details>` : ''}
+      <h2>Fuentes</h2>
+      <ul class="fuentes-tray"><li>Datos, cargos y grupo parlamentario: ${fuenteF}.</li>${hoja.fuentes}</ul>`;
   }
 
   const ROL_TXT = { 'autor principal': 'Autor principal', coautor: 'Coautor', adherente: 'Adherente', firmante: 'Firmante' };

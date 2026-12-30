@@ -974,9 +974,13 @@
   // Rankings (rankings.js): el bloque de Análisis y la página con la lista completa.
   const datosRankings = {};
   async function moduloRankings(d) {
-    const [M, datos, lista] = await Promise.all([import('./rankings.js?v=20261231e'),
-      (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)), cargarProyectos(d.c).catch(() => null)]);
-    const R = { ...datos, lista };
+    const [M, datos, lista, Mat] = await Promise.all([import('./rankings.js?v=20261231f'),
+      (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)), cargarProyectos(d.c).catch(() => null), cargarMaterias()]);
+    const x = d.iniciativas?.proyectos;
+    if (Mat && lista && d.matTodo === undefined) d.matTodo = materiasEstadisticas(Mat, x, lista.proyectos);
+    if (d.matTodo) M.ponerMaterias(d.matTodo.nombres, AYUDA_MATERIAS);
+    const R = { ...datos, lista, mat: d.matTodo };
+    const porque = (f, k) => baseMateria(Mat.pl[lista.proyectos[x.filas.indexOf(f)][0]].find((m) => m[0] === k));
     // Las votaciones informativas de todo el periodo, las mismas de la matriz de bancadas al abrir Análisis.
     const cohesion = () => {
       if (d.cohesionTodo) return d.cohesionTodo;
@@ -984,7 +988,7 @@
       return (d.cohesionTodo = { ...coincidencias(d, vots), vots });
     };
     const fichas = (x, clase) => fichasEstadisticas(x, clase, (f) => [...new Set(f[f.length - 1].map((i) => x.parlamentarios[i].bancada).filter(Boolean))].map((s) => nombreSigla(x, s)).join(', '));
-    return { M, R, u: { R, CAMARAS, REL_TXT, VOTO, cuenta, mayoria, mismaLista, textoResultado, enlaceIni, fechaLima, MINIMO_ASISTENCIA, conteoAsistencia, cohesion, mayorias, fichas, esc, miles, pct, tasa, fecha, corto, legible, pdf, ayuda, titulo, migas, sigla, nombreSigla, nombreVisita, paginador, alPresidir, enlaceAlDiario } };
+    return { M, R, u: { R, porque, CAMARAS, REL_TXT, VOTO, cuenta, mayoria, mismaLista, textoResultado, enlaceIni, fechaLima, MINIMO_ASISTENCIA, conteoAsistencia, cohesion, mayorias, fichas, esc, miles, pct, tasa, fecha, corto, legible, pdf, ayuda, titulo, migas, sigla, nombreSigla, nombreVisita, paginador, alPresidir, enlaceAlDiario } };
   }
   async function rankings(d) {
     try {
@@ -4351,12 +4355,12 @@
     if (w) despues.push(() => { montarCoordenadas(d, w, met, dims, votosVentana(d, w)); montarCoincidencias(d, vots, co, par, div); });
     return `${w ? resumenAnalisis(d, w, vots, co) : ''}
       ${antes}
-      <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 10. Con menos de ${POCAS_VOTACIONES} el mapa lleva un aviso: las posiciones son menos estables.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
         <p><b>PCA</b> (componentes principales) se aplica a la matriz de distancias; ahí sí se informa la varianza explicada acumulada de las componentes visibles.</p>
         <p><b>W-NOMINATE</b> es un modelo espacial distinto: estima puntos ideales en 2D y una frontera por votación que separa el lado predicho Sí del lado No. Se ajusta con máxima verosimilitud usando <b>solo votos Sí y No</b>. Las <b>ausencias</b> (y códigos sin posición) son datos faltantes; las <b>abstenciones</b> tampoco entran en el ajuste binario, porque tratarlas como No o como un punto intermedio sesgaría la frontera. En los gráficos de cada votación se muestran aparte, sin asignarles un lado. El ajuste se resume con el porcentaje de votos Sí/No clasificados correctamente.</p>
         <p>Por convención, la vista inicial pone a Fuerza Popular a la derecha (se invierte el eje X si hace falta). Rotar la vista 3D no cambia las coordenadas; «Restablecer vista» vuelve a esa orientación. Es el mismo método del análisis del Congreso 2021–2026 de Ushnu.</p><p><b>Uso</b>: posa el cursor sobre un punto para ver su microficha y haz clic para fijarla. Con la tarjeta abierta, «Comparar con otro parlamentario» espera a que hagas clic en otro punto del mapa y muestra su distancia de voto, su coincidencia y las últimas votaciones informativas en que coinciden o votan distinto. Más rápido: haz clic en un punto y luego <b>${TECLA_VARIOS} + clic</b> en otro; repítelo en un tercero para cambiar el segundo. Acerca con los botones, la rueda del ratón o dos dedos; ${dims === '3' ? 'arrastra para girar' : 'una vez acercado, arrastra para desplazarte; doble clic acerca en ese punto'}.</p>`, ' id="coordenadas"')}
+      <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${ws.length ? `<div class="controles"><div class="botones" role="group" aria-label="Periodo">${selector}</div>
         <div class="botones" role="group" aria-label="Método">${selMet}</div>${selDim ? `<div class="botones" role="group" aria-label="Dimensiones">${selDim}</div>` : ''}
         <div class="zoom" role="group" aria-label="Acercar o alejar"><button type="button" data-cam3="mas" aria-label="Acercar" title="Acercar (también con la rueda del ratón)">+</button><button type="button" data-cam3="menos" aria-label="Alejar" title="Alejar">−</button><button type="button" data-cam3="reset" aria-label="Restablecer vista" title="Restablecer vista">↺</button></div></div>

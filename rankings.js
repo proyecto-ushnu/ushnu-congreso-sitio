@@ -98,7 +98,29 @@ export const RANKINGS = {
     no: 'Algunas necesitan más que la mayoría simple: poca diferencia no siempre es poco margen.',
     ayuda: '<p>Diferencia entre los votos Sí y No de cada votación del Pleno, con los votos consolidados: el registro electrónico más las constancias del acta. Las abstenciones no entran en la diferencia. No figuran las votaciones cuyo recuento está por revisar.</p>' },
 };
-export const paraQuien = (quien) => Object.keys(RANKINGS).filter((k) => (RANKINGS[k].para || 'pb').includes(quien));
+export const paraQuien = (quien) => Object.keys(RANKINGS).filter((k) => !RANKINGS[k].materia && (RANKINGS[k].para || 'pb').includes(quien));
+
+// Un ranking de proyectos por cada materia (materia-EDU…). Se ofrecen solo los que llegan al mínimo de siempre, una autoría por miembro;
+// con un enlace directo a cualquier otra, la página dice por qué no hay ranking.
+export function ponerMaterias(nombres, ayudaMaterias = '') {
+  for (const [k, n] of Object.entries(nombres)) {
+    RANKINGS[`materia-${k}`] = { t: `Proyectos de ley: ${n}`, corta: n, mas: `Más proyectos: ${n}`, menos: `Menos proyectos: ${n}`, col: 'Proyectos', clase: 'proyectos', materia: k, nota: 'Presentados',
+      no: 'La materia la asigna un programa, que a veces se equivoca: uno o dos proyectos de diferencia dicen poco.',
+      ayuda: `<p>Proyectos de esta materia en que figura como <b>autor principal</b> según el SPLEY, con el total de los que presentó al lado. No dice si está a favor o en contra de algo.</p><p>Solo se ofrecen las materias con bastantes proyectos: en promedio, al menos una autoría por miembro de la cámara.</p>${ayudaMaterias}` };
+  }
+}
+const ofrecidas = new WeakMap();
+export function materiasCon(d, R, u) {
+  if (!R?.mat) return [];
+  if (!ofrecidas.has(R.mat)) ofrecidas.set(R.mat, Object.keys(R.mat.nombres).map((k) => `materia-${k}`).filter((id) => !calcular(d, R, id, 'p', false, u).motivo).sort((a, b) => RANKINGS[a].corta.localeCompare(RANKINGS[b].corta, 'es')));
+  return ofrecidas.get(R.mat);
+}
+// Las opciones del selector: las de siempre y, aparte, las materias. `elegida` sale siempre, aunque hoy no llegue al mínimo.
+function opciones(d, R, quien, elegida, valor, u) {
+  const una = (k) => `<option value="${valor(k)}"${k === elegida ? ' selected' : ''}>${u.esc(RANKINGS[k].corta || RANKINGS[k].t)}</option>`;
+  const mat = quien === 'c' ? [] : materiasCon(d, R, u), todas = RANKINGS[elegida].materia && !mat.includes(elegida) ? [...mat, elegida] : mat;
+  return paraQuien(quien).map(una).join('') + (todas.length ? `<optgroup label="Proyectos de una materia">${todas.map(una).join('')}</optgroup>` : '');
+}
 
 /* Las filas de un ranking: {xs, motivo}. Cada x: id, nombre, v (lo que ordena), n (la cantidad), de (sobre cuántas) y, según el
    caso, nota (texto junto a la cifra) y prueba (lo que cuenta). `motivo`: por qué no hay ranking. `porM`: bancadas, por miembro.
@@ -143,6 +165,10 @@ export function calcular(d, R, id, quien, porM, u, todos = false) {
     if (!x) return { xs: [], motivo: 'Todavía no hay datos.' };
     const clase = (f) => x.clases[x.clase_tipo[f[0]]], declara = (f) => moc && clase(f) === 'Declarativas';
     let entra = { control: (f) => clase(f) === 'Control político', mociones: (f) => !declara(f) }[id] || (() => true);
+    if (q.materia) {
+      if (!R?.mat) return { xs: [], motivo: 'No se pudieron cargar las materias. Recarga la página.' };
+      entra = (f) => R.mat.de.get(f).includes(q.materia);
+    }
     if (id === 'dictamen') {
       const L = R?.lista;
       if (!L || !u.mismaLista(x, L.proyectos)) return { xs: [], motivo: 'No se pudo cargar la lista de proyectos. Recarga la página.' };
@@ -152,10 +178,11 @@ export function calcular(d, R, id, quien, porM, u, todos = false) {
     const previos = new Set((x.ant || []).map(([k]) => x.filas[k]));  // los del periodo anterior no son de ninguna bancada actual
     const filas = x.filas.filter(entra), autores = (f) => f[f.length - 1];
     const g = contar(filas, autores, (i) => P[i].bancada), porB = deBancada && contar(filas.filter((f) => !previos.has(f)), autores, (i) => P[i].bancada).bancadas;
-    const presentados = id === 'dictamen' && contar(x.filas.filter((f) => !deBancada || !previos.has(f)), autores, (i) => P[i].bancada);
+    const presentados = (id === 'dictamen' || q.materia) && contar(x.filas.filter((f) => !deBancada || !previos.has(f)), autores, (i) => P[i].bancada);
     if (!alcanza(g.autorias, P.length)) {
       const con = filas.filter((f) => autores(f).length).length;
-      return { xs: [], motivo: `No hay ranking: solo hay ${u.miles(con)} ${moc ? 'mociones' : 'proyectos'}${id === 'dictamen' ? ' con dictamen y' : ''} con autor parlamentario para ${P.length} miembros, y casi todos quedarían con cero o uno.` };
+      if (!con) return { xs: [], motivo: `No hay ranking: todavía no hay ${moc ? 'mociones' : 'proyectos'}${q.materia ? ' de esta materia' : ''} con autor parlamentario.` };
+      return { xs: [], motivo: `No hay ranking: solo hay ${u.miles(con)} ${con === 1 ? (moc ? 'moción' : 'proyecto') : moc ? 'mociones' : 'proyectos'}${id === 'dictamen' ? ' con dictamen y' : q.materia ? ' de esta materia' : ''} con autor parlamentario para ${P.length} miembros, y la mayoría quedaría con cero o uno.` };
     }
     const nota = (fs, g, k) => (id === 'mociones-todas' ? `${u.miles(fs.filter(declara).length)} declarativas` : presentados ? `de ${u.miles((presentados[g].get(k) || []).length)}` : '');
     if (deBancada) return { xs: [...miembros.keys()].map((s) => { const fs = porB.get(s) || []; return cantidad(s, fs.length, { prueba: fs, nota: nota(fs, 'bancadas', s) }); }) };
@@ -232,7 +259,7 @@ const enlaceDe = (d, x, quien, u, largo = 80) => (quien === 'c' ? (x.href ? `<a 
 function grafico(d, R, k, e, u) {
   const id = (e.quien === 'c' ? e.otras : e.sel)[k], q = RANKINGS[id], asc = e.asc[k], r = calcular(d, R, id, e.quien, e.porM, u);
   const ay = u.ayuda(q.ayuda + (e.quien === 'b' && !tieneCuota(id) ? AYUDA_MIEMBROS : ''));
-  const cab = `<div class="rk-sel"><select data-rk-sel="${k}" aria-label="Ranking del gráfico ${k + 1}">${paraQuien(e.quien).map((x) => `<option value="${x}"${x === id ? ' selected' : ''}>${RANKINGS[x].t}</option>`).join('')}</select></div>
+  const cab = `<div class="rk-sel"><select data-rk-sel="${k}" aria-label="Ranking del gráfico ${k + 1}">${opciones(d, R, e.quien, id, (x) => x, u)}</select></div>
     <h3>${asc ? q.menos : q.mas} ${ay.b}</h3>${ay.c}`;
   if (r.motivo) return `<section class="rk" data-rk="${k}">${cab}<p class="meta">${u.esc(r.motivo)}</p></section>`;
   const filas = enOrden(id, r.xs, asc), { ver, empatan } = primeros(filas), tope = Math.max(...r.xs.map((x) => x.v)) || 1;
@@ -285,7 +312,7 @@ export function montarBloque(d, R, u) {
     if (x.rkQuien) {
       e.quien = x.rkQuien; e.asc = [false, false, false];
       // Lo que no vale para los dos (la cohesión, los votos distintos) deja su sitio al primero que falte.
-      if (e.quien !== 'c') { const hay = paraQuien(e.quien); e.sel.forEach((id, k) => { if (!hay.includes(id)) e.sel[k] = hay.find((z) => !e.sel.includes(z)); }); }
+      if (e.quien !== 'c') { const hay = paraQuien(e.quien); e.sel.forEach((id, k) => { if (!hay.includes(id) && !RANKINGS[id].materia) e.sel[k] = hay.find((z) => !e.sel.includes(z)); }); }
       return pintar(`[data-rk-quien="${e.quien}"]`);
     }
     if (x.rkPorm) { e.porM = x.rkPorm === '1'; return pintar(`[data-rk-porm="${x.rkPorm}"]`); }
@@ -335,7 +362,7 @@ const leer = (ruta) => fetch(ruta, { cache: 'no-cache' }).then((r) => { if (!r.o
 // Lo que cuenta la cifra de una fila, ya escrito. En las bancadas, la de cada miembro (o sus proyectos y mociones, una vez cada uno).
 async function pruebas(id, x, quien, d, u) {
   const { esc, miles, fecha } = u, q = RANKINGS[id];
-  if (q.clase) { const fichas = await u.fichas(d, q.clase); return x.prueba.map((f) => fichas.get(f)()); }
+  if (q.clase) { const fichas = await u.fichas(d, q.clase); return x.prueba.map((f) => fichas.get(f)() + (q.materia ? `<br><span class="meta">Por qué esta materia: ${u.porque(f, q.materia)}</span>` : '')); }
   const votacion = (e, detalle) => `<a href="#/${d.c}/v/${e.id}">${esc(u.corto(u.legible(e.asunto, e.presidente) || 'Votación', 160))}</a><br><span class="meta">${fecha(e.fecha)}, ${esc(e.hora)} · ${detalle}</span>`;
   if (id === 'comisiones') return x.prueba.map((p) => `<a href="${u.enlaceIni('pl', p[0])}">Proyecto ${p[1]}: ${esc(u.corto(u.legible(p[5]), 200))}</a><br><span class="meta">Dictamen: ${p[11].find((k) => k[0] === x.id)[3].filter(([, que]) => que === 'Dictamen').map(([f]) => fecha(f)).join(' y ')}</span>`);
   if (id === 'espera') return x.p[11].flatMap((k) => k[3].map(([f, que]) => [f, que, k])).sort((a, b) => a[0].localeCompare(b[0])).map(([f, que, k]) => `${fecha(f)} · ${esc(que)}<br><span class="meta">${k[1] ? `<a href="#/${d.c}/comisiones/${k[1]}">${esc(k[0])}</a>` : esc(k[0])}</span>`);
@@ -378,7 +405,8 @@ async function pruebas(id, x, quien, d, u) {
 const VISTAS = { parlamentarios: ['p', false], bancadas: ['b', true], 'bancadas-total': ['b', false], camara: ['c', false] };
 export function pagina(d, R, arg, modo, u) {
   const [quien, porM] = VISTAS[modo] || VISTAS.parlamentarios;
-  const id = paraQuien(quien).includes(arg) ? arg : paraQuien(quien)[0], q = RANKINGS[id], cuota = tieneCuota(id), r = calcular(d, R, id, quien, porM, u);
+  const vale = (k, x) => paraQuien(k).includes(x) || Boolean(k !== 'c' && RANKINGS[x]?.materia);
+  const id = vale(quien, arg) ? arg : paraQuien(quien)[0], q = RANKINGS[id], cuota = tieneCuota(id), r = calcular(d, R, id, quien, porM, u);
   const filas = enOrden(id, r.xs), notas = q.nota && filas.some((x) => x.nota);
   const enlace = (k, t, on) => `<a class="boton" href="${k}" aria-current="${on}">${t}</a>`;
   // Columnas: [título, valor para ordenar y descargar, lo que se ve, ¿número?]. La primera es el nombre: desempata al ordenar.
@@ -399,8 +427,8 @@ export function pagina(d, R, arg, modo, u) {
   const html = `${u.migas(d.c, ['rankings', 'Rankings'])}
     ${u.titulo('h1', `${u.CAMARAS[d.c]}: ${quien === 'b' && q.para !== 'b' ? `${q.mas}, por bancada` : q.mas}`, q.ayuda + (quien === 'b' && !cuota ? AYUDA_MIEMBROS : '') + AYUDA_BLOQUE)}
     <p>${q.no}</p>
-    <div class="controles"><label>Ranking <select id="rk-cual">${paraQuien(quien).map((k) => `<option value="${rutaDe(d, k, quien, porM)}"${k === id ? ' selected' : ''}>${RANKINGS[k].t}</option>`).join('')}</select></label>
-      <div class="botones rk-quien" role="group" aria-label="Comparar">${[['p', 'Parlamentarios'], ['b', 'Bancadas'], ['c', 'Comisiones y votaciones']].map(([k, t]) => enlace(rutaDe(d, paraQuien(k).includes(id) ? id : paraQuien(k)[0], k, true), t, quien === k)).join('')}</div>
+    <div class="controles"><label>Ranking <select id="rk-cual">${opciones(d, R, quien, id, (k) => rutaDe(d, k, quien, porM), u)}</select></label>
+      <div class="botones rk-quien" role="group" aria-label="Comparar">${[['p', 'Parlamentarios'], ['b', 'Bancadas'], ['c', 'Comisiones y votaciones']].map(([k, t]) => enlace(rutaDe(d, vale(k, id) ? id : paraQuien(k)[0], k, true), t, quien === k)).join('')}</div>
       ${quien === 'b' && !cuota ? `<div class="botones" role="group" aria-label="Cantidad">${enlace(rutaDe(d, id, 'b', true), 'Por miembro', porM)}${enlace(rutaDe(d, id, 'b', false), 'En total', !porM)}</div>` : ''}
       ${bancadas.length ? `<label>Bancada <select id="rk-ban"><option value="">Todas</option>${bancadas.map((s) => `<option value="${u.esc(s.sigla)}">${u.esc(s.nombre)}</option>`).join('')}</select></label>` : ''}
       ${r.motivo ? '' : '<button type="button" class="boton-texto" id="rk-csv">Descargar (CSV)</button>'}</div>

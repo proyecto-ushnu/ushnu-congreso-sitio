@@ -11,10 +11,10 @@ export function puestos(xs, asc = false) {
   let puesto = 0;
   return orden.map((x, k) => { if (!k || x.v !== orden[k - 1].v) puesto = k + 1; return { ...x, puesto }; });
 }
-// Los n primeros y cuántos más empatan con el último: la lista no se corta en un empate sin decirlo.
-export function primeros(filas, n = 5) {
-  const ver = filas.slice(0, n), ultimo = ver[ver.length - 1];
-  return { ver, empatan: filas.slice(n).filter((f) => f.v === ultimo.v).length };
+// Los n primeros y todos los que empatan con el último. Si así pasan de `max` (hay empates de decenas), solo los n y cuántos más hay.
+export function primeros(filas, n = 5, max = 15) {
+  const ver = filas.slice(0, n), ultimo = ver[ver.length - 1], mas = filas.slice(n).filter((f) => f.v === ultimo.v);
+  return n + mas.length <= max ? { ver: [...ver, ...mas], empatan: 0 } : { ver, empatan: mas.length };
 }
 // ¿Hay bastante para ordenar? Al menos una autoría por miembro de la cámara, en promedio: con menos, casi todos tendrían cero o uno.
 export const alcanza = (autorias, miembros) => autorias >= miembros;
@@ -254,7 +254,9 @@ function cifra(id, x, quien, porM, u) {
   if (quien === 'b') return porM ? [x.n ? u.tasa(x.v) : '0', `${u.miles(x.n)} en total`] : [u.miles(x.n), `${x.m} miembros`];
   return [u.miles(x.n), x.nota || ''];
 }
-const enlaceDe = (d, x, quien, u, largo = 80) => (quien === 'c' ? (x.href ? `<a href="${x.href}">${u.esc(u.corto(x.nombre, largo))}</a>` : u.esc(x.nombre)) : quien === 'b' ? `<a href="#/${d.c}/parlamentarios/${encodeURIComponent(x.s)}">${u.esc(x.nombre)}</a>` : `<a href="#/${d.c}/p/${x.id}">${u.esc(x.nombre)}</a>${u.sigla(d, x.s)}`);
+// En los gráficos, la bancada la dice el color de la barra; en texto, al posar el cursor y para lectores de pantalla.
+const bancadaDe = (d, x) => d.siglas.find((s) => s.sigla === x.s)?.nombre || '';
+const enlaceDe = (d, x, quien, u, largo = 80) => (quien === 'c' ? (x.href ? `<a href="${x.href}">${u.esc(u.corto(x.nombre, largo))}</a>` : u.esc(x.nombre)) : quien === 'b' ? `<a href="#/${d.c}/parlamentarios/${encodeURIComponent(x.s)}">${u.esc(x.nombre)}</a>` : `<a href="#/${d.c}/p/${x.id}" title="${u.esc(bancadaDe(d, x))}">${u.esc(x.nombre)}</a><span class="sr"> ${u.esc(bancadaDe(d, x))}</span>`);
 
 function grafico(d, R, k, e, u) {
   const id = (e.quien === 'c' ? e.otras : e.sel)[k], q = RANKINGS[id], asc = e.asc[k], r = calcular(d, R, id, e.quien, e.porM, u);
@@ -274,7 +276,7 @@ function grafico(d, R, k, e, u) {
   const ultimo = ver[ver.length - 1], igual = empatan && cifra(id, ultimo, e.quien, e.porM, u)[0];
   return `<section class="rk" data-rk="${k}">${cab}
     <ol class="rk-lista">${lista}</ol>
-    ${empatan ? `<p class="meta">${u.miles(empatan)} más ${empatan === 1 ? 'empata' : 'empatan'} en el puesto ${ultimo.puesto}, con ${igual}.</p>` : ''}
+    ${empatan ? `<p class="meta">${u.miles(empatan)} más empatan en el puesto ${ultimo.puesto}, con ${igual}. Están en «Ver todos».</p>` : ''}
     <p class="meta rk-no">${q.no}</p>
     <p class="rk-pie"><button type="button" class="boton-texto" data-rk-asc="${k}">${asc ? 'Ver de más a menos' : 'Ver de menos a más'}</button><a href="${rutaDe(d, id, e.quien, e.porM)}">Ver todos</a></p></section>`;
 }

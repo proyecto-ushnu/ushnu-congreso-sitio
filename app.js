@@ -319,7 +319,7 @@
   // Una bancada que no esté en la lista va al final, en el orden de siempre.
   const ORDEN_HEMICICLO = ['JP', 'AN', 'PCO', 'GM', 'PBG', 'RP', 'FP'];
 
-  function hemiciclo(d, e, modo, rotulo, resalta = '') {
+  function hemicicloPartes(d, e, modo, rotulo, resalta = '') {
     const orden = [
       ...ORDEN_HEMICICLO.filter((s) => d.siglas.some((x) => x.sigla === s)),
       ...d.siglas.map((s) => s.sigla).filter((s) => !ORDEN_HEMICICLO.includes(s)),
@@ -341,7 +341,14 @@
     const leyenda = claves.map((k) => modo === 'bancada'
       ? `<li><span class="punto" style="background:${d.color[k]}"></span>${esc(d.siglas.find((s) => s.sigla === k).nombre)} (${k})<b>${n[k]}</b></li>`
       : `<li><span class="punto" style="background:${VOTO[k][1]}"></span>${VOTO[k][0]}<b>${n[k]}</b></li>`).join('');
-    return `<div class="hemi"><svg viewBox="${(-1 - m).toFixed(3)} ${(-1 - m).toFixed(3)} ${(2 + 2 * m).toFixed(3)} ${(1 + 2 * m).toFixed(3)}" role="img" aria-label="Hemiciclo con ${gente.length} escaños">${puntos}</svg><ul class="leyenda">${leyenda}</ul></div>`;
+    return {
+      svg: `<svg viewBox="${(-1 - m).toFixed(3)} ${(-1 - m).toFixed(3)} ${(2 + 2 * m).toFixed(3)} ${(1 + 2 * m).toFixed(3)}" role="img" aria-label="Hemiciclo con ${gente.length} escaños">${puntos}</svg>`,
+      leyenda: `<ul class="leyenda">${leyenda}</ul>`,
+    };
+  }
+  function hemiciclo(d, e, modo, rotulo, resalta = '') {
+    const p = hemicicloPartes(d, e, modo, rotulo, resalta);
+    return `<div class="hemi">${p.svg}${p.leyenda}</div>`;
   }
 
   // Ruta de navegación (›): enlace a cada nivel; el último se muestra como página actual.
@@ -819,6 +826,140 @@
       <div class="km" id="km-${c}"></div>
       <p class="meta km__nota">Cada escalón es un dictamen, archivo o retiro; una curva más alta indica que el grupo mantiene más proyectos en comisión, no que apruebe más. Las marcas verticales son proyectos que al corte seguían en comisión y se cuentan con los días que llevan. Cada curva se detiene cuando quedan menos de ${KM_RIESGO_MIN} proyectos con ese tiempo o más.</p>
     </section>`;
+  }
+
+  // ---------- Análisis: votaciones en el plano de parámetros (θ, p) ----------
+  const pmLinea = (cut) => {
+    const [ux, uy, c] = cut;
+    const r = Math.hypot(ux, uy) || 1;
+    const a = ux / r, b = uy / r;
+    let p = c / r, theta = Math.atan2(b, a);
+    if (theta < 0) { theta += Math.PI; p = -p; } else if (theta >= Math.PI) { theta -= Math.PI; p = -p; }
+    const nx = Math.cos(theta), ny = Math.sin(theta);
+    if (nx * a + ny * b < 0) p = -p;
+    return { theta: theta * 180 / Math.PI, p };
+  };
+  const pmClipPoly = (poly, a, b, c) => {
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const q = poly[k], w = poly[(k + 1) % poly.length];
+      const dq = a * q[0] + b * q[1] - c, dw = a * w[0] + b * w[1] - c;
+      if (dq >= 0) out.push(q);
+      if ((dq >= 0) !== (dw >= 0)) { const t = dq / (dq - dw); out.push([q[0] + t * (w[0] - q[0]), q[1] + t * (w[1] - q[1])]); }
+    }
+    return out;
+  };
+  const pmSegmento = (a, b, c, R) => {
+    const pts = [];
+    const add = (x, y) => {
+      if (x < -R - 1e-9 || x > R + 1e-9 || y < -R - 1e-9 || y > R + 1e-9) return;
+      if (!pts.some(([px, py]) => Math.hypot(px - x, py - y) < 1e-6)) pts.push([x, y]);
+    };
+    if (Math.abs(b) > 1e-9) for (const x of [-R, R]) add(x, (c - a * x) / b);
+    if (Math.abs(a) > 1e-9) for (const y of [-R, R]) add((c - b * y) / a, y);
+    return pts.length >= 2 ? [pts[0], pts[1]] : null;
+  };
+  const pmCentro = (poly) => (poly.length ? [poly.reduce((s, p) => s + p[0], 0) / poly.length, poly.reduce((s, p) => s + p[1], 0) / poly.length] : null);
+  function pmSvgWnominate(d, wn, e, v, porBancada = false) {
+    const W = 560, H = 420, P = 20, R = 1.12;
+    const a = v.ux, b = v.uy, c = v.c;
+    if (Math.hypot(a, b) < 1e-9) return '';
+    const escX = Math.min((W - 2 * P) / (2 * R), (H - 2 * P) / (2 * R));
+    const sx = (x) => W / 2 + x * escX, sy = (y) => H / 2 - y * escX;
+    const caja = [[-R, -R], [R, -R], [R, R], [-R, R]];
+    const pos = pmClipPoly(caja, a, b, c), neg = pmClipPoly(caja, -a, -b, -c);
+    const poly = (pts, color) => (pts.length ? `<polygon points="${pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(' ')}" fill="${color}"/>` : '');
+    const seg = pmSegmento(a, b, c, R);
+    const linea = seg ? `<line x1="${sx(seg[0][0]).toFixed(1)}" y1="${sy(seg[0][1]).toFixed(1)}" x2="${sx(seg[1][0]).toFixed(1)}" y2="${sy(seg[1][1]).toFixed(1)}" stroke="#1f2a68" stroke-width="2.5"/>` : '';
+    const etq = (pts, txt, color) => {
+      const g = pmCentro(pts);
+      return g && pts.length >= 3 ? `<text x="${sx(g[0]).toFixed(1)}" y="${sy(g[1]).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" class="pm-lado" fill="${color}">${txt}</text>` : '';
+    };
+    const pts = wn.puntos.map(([i, x, y]) => {
+      const voto = e.v[i] || '-', nombre = d.parlamentarios[i]?.nombre || `#${i}`;
+      const sigla = d.sigla(e, i), b = d.siglas.find((s) => s.sigla === sigla);
+      const clave = (voto === 'S' || voto === 'N') ? 2 : voto === 'A' ? 1 : 0;
+      return { i, x, y, voto, nombre, sigla, b, clave };
+    }).sort((p, q) => p.clave - q.clave || p.nombre.localeCompare(q.nombre, 'es'));
+    const circulos = pts.map(({ x, y, voto, nombre, sigla, b }) => {
+      const cx = sx(x).toFixed(1), cy = sy(y).toFixed(1);
+      if (porBancada) {
+        const color = d.color[sigla] || '#9a9aa8';
+        const claro = color === '#ffffff' || color === '#e6e6e9';
+        const ausente = !['S', 'N', 'A'].includes(voto);
+        const nombreB = b ? `${b.nombre} (${sigla})` : (sigla || 'Sin bancada');
+        return `<circle cx="${cx}" cy="${cy}" r="${ausente ? 3.8 : 4.6}" fill="${esc(color)}" stroke="${claro ? '#b5b5bb' : '#fff'}" stroke-width="1.2"${ausente ? ' opacity=".5"' : ''}><title>${esc(nombre)} · ${esc(nombreB)} · ${esc(VOTO[voto]?.[0] || 'Sin dato')}</title></circle>`;
+      }
+      if (voto === 'S') return `<circle cx="${cx}" cy="${cy}" r="4.6" fill="#2e7d32" stroke="#fff" stroke-width="1.2"><title>${esc(nombre)} · Sí</title></circle>`;
+      if (voto === 'N') return `<circle cx="${cx}" cy="${cy}" r="4.6" fill="#c62828" stroke="#fff" stroke-width="1.2"><title>${esc(nombre)} · No</title></circle>`;
+      if (voto === 'A') return `<circle cx="${cx}" cy="${cy}" r="4.6" fill="#fff4d6" stroke="#9a6b00" stroke-width="1.8"><title>${esc(nombre)} · Abstención</title></circle>`;
+      return `<circle cx="${cx}" cy="${cy}" r="3" fill="#e1e1e8" stroke="#9a9aa8" stroke-width=".8" opacity=".85"><title>${esc(nombre)} · sin voto</title></circle>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Coordenadas W-NOMINATE de la votación ${esc(e.id)}: puntos por parlamentario, ${porBancada ? 'coloreados por bancada' : 'coloreados por voto'}, y línea que separa Sí de No">
+      <style>.pm-lado{font:700 13px system-ui,sans-serif;opacity:.78}</style>
+      <rect width="${W}" height="${H}" fill="#fff"/>${poly(pos, '#e9f5ea')}${poly(neg, '#fdeeee')}
+      ${etq(pos, 'Sí', '#2e7d32')}${etq(neg, 'No', '#c62828')}${linea}${circulos}</svg>`;
+  }
+  function seccionParametrosVotaciones(c, d) {
+    const w = (d.alianzas || []).find((x) => x.id === 'todo');
+    const wn = w?.metodos?.wnominate?.['2'];
+    if (!wn || !wn.cortes) return '';
+    const votos = Object.entries(wn.cortes).map(([id, cut]) => {
+      const e = d.porId[id];
+      if (!e) return null;
+      const p = pmLinea(cut);
+      return { id, e, theta: p.theta, p: p.p, ux: cut[0], uy: cut[1], c: cut[2] };
+    }).filter(Boolean);
+    if (!votos.length) return '';
+    const uid = `pm-${c}`;
+    despues.push(() => montarParametrosVotaciones(d, wn, votos, uid));
+    return `${titulo('h2', 'Votaciones en el plano (θ, p)', '<p>Cada votación informativa es un punto en el plano de parámetros: su recta W-NOMINATE <code>u<sub>x</sub>x + u<sub>y</sub>y = c</code> se normaliza a <code>x·cosθ + y·sinθ = p</code>, con θ entre 0° y 180°. Haz clic en un punto para ver la votación, su resultado y su gráfico W-NOMINATE.</p>', ' id="votaciones-parametros"')}
+      <p class="meta">${votos.length} votaciones informativas con recta W-NOMINATE · clic en un punto para ver el detalle.</p>
+      <div class="pm-votos"><div id="${uid}-lienzo" class="pm-lienzo"></div><div id="${uid}-detalle" class="pm-detalle" aria-live="polite"></div></div>`;
+  }
+  function montarParametrosVotaciones(d, wn, votos, uid) {
+    const cajaL = document.getElementById(`${uid}-lienzo`), cajaD = document.getElementById(`${uid}-detalle`);
+    if (!cajaL || !cajaD) return;
+    let sel = votos[0].id;
+    const pintarDetalle = () => {
+      const v = votos.find((x) => x.id === sel) || votos[0], e = v.e;
+      cajaD.innerHTML = `<p class="pm-det-fecha">${fecha(e.fecha)}${e.hora ? ` · ${esc(e.hora)}` : ''}</p>
+        <h3 class="pm-det-titulo">${esc(legible(e.asunto, e.presidente) || 'Votación')}</h3>
+        <p class="resultado-global">${resultado(e)}</p>
+        <div class="pm-wnom">${pmSvgWnominate(d, wn, e, v)}</div>
+        <ul class="leyenda pm-leyenda"><li><span class="pm-muestra" style="background:#2e7d32"></span>Sí</li><li><span class="pm-muestra" style="background:#c62828"></span>No</li><li><span class="pm-muestra" style="background:#fff4d6;border:2px solid #9a6b00"></span>Abstención</li><li><span class="pm-muestra" style="background:#e1e1e8;border-color:#9a9aa8"></span>Ausente o sin voto</li></ul>
+        <p class="meta">La línea separa el lado predicho Sí (verde) del lado predicho No (rojo). Las abstenciones y ausencias quedan fuera del ajuste W-NOMINATE y no se les asigna un lado.</p>
+        <p class="meta"><a href="#/${d.c}/v/${esc(e.id)}">Ver la ficha de la votación</a> · θ = ${v.theta.toFixed(1).replace('.', ',')}° · p = ${v.p.toFixed(3).replace('.', ',')}</p>`;
+    };
+    const pintarPlano = () => {
+      const W = 760, H = 470, ml = 58, mr = 20, mt = 20, mb = 54;
+      const iw = W - ml - mr, ih = H - mt - mb;
+      const pMax = Math.max(0.25, ...votos.map((v) => Math.abs(v.p))) * 1.16;
+      const px = (th) => ml + (th / 180) * iw, py = (p) => mt + ((pMax - p) / (2 * pMax)) * ih;
+      let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Votaciones en el plano de parámetros theta, p"><rect width="${W}" height="${H}" fill="#fff"/>`;
+      for (let th = 0; th <= 180; th += 15) {
+        const x = px(th);
+        s += `<line x1="${x}" y1="${mt}" x2="${x}" y2="${mt + ih}" stroke="${th === 0 || th === 180 ? '#b9b9c6' : '#ececf2'}" stroke-dasharray="${th === 0 || th === 180 ? '4 4' : ''}"/><text x="${x}" y="${mt + ih + 18}" text-anchor="middle" class="eje">${th}°</text>`;
+      }
+      const paso = (2 * pMax) / 4;
+      for (let t = -pMax; t <= pMax + 1e-9; t += paso) {
+        const y = py(t);
+        s += `<line x1="${ml}" y1="${y}" x2="${ml + iw}" y2="${y}" stroke="${Math.abs(t) < 1e-9 ? '#8a8a99' : '#ececf2'}" stroke-width="${Math.abs(t) < 1e-9 ? 1.4 : 1}"/><text x="${ml - 8}" y="${y + 4}" text-anchor="end" class="eje">${t.toFixed(1).replace('.', ',')}</text>`;
+      }
+      s += `<text x="${ml + iw / 2}" y="${H - 12}" text-anchor="middle" class="eje">θ: ángulo del normal de la recta (grados)</text><text x="15" y="${mt + ih / 2}" text-anchor="middle" transform="rotate(-90 15 ${mt + ih / 2})" class="eje">p: distancia con signo al origen</text>`;
+      votos.forEach((v) => {
+        const x = px(v.theta), y = py(v.p);
+        s += `<g class="pm-pto${v.id === sel ? ' sel' : ''}" data-id="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(`${fecha(v.e.fecha)}: ${v.e.asunto}`)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="transparent"/><circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" style="fill:${v.id === sel ? '#c0392b' : '#1f2a68'}"><title>${esc(fecha(v.e.fecha))}</title></circle></g>`;
+      });
+      s += '</svg>';
+      cajaL.innerHTML = s;
+      cajaL.querySelectorAll('.pm-pto').forEach((g) => {
+        const act = () => { sel = g.dataset.id; pintarPlano(); pintarDetalle(); };
+        g.addEventListener('click', act);
+        g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
+      });
+    };
+    pintarPlano(); pintarDetalle();
   }
 
   async function resumen(c, wid, vistaCoord, par, div) {
@@ -1638,37 +1779,47 @@
   }
 
   // ---------- Materias: de qué trata cada proyecto (datos/materias.json) ----------
-  // Las asigna un clasificador local con el título (materias.py). Sin ese archivo el sitio se ve igual, sin materias.
+  // Las asigna un clasificador local con el título y la sumilla (materias.py). Sin ese archivo el sitio se ve igual, sin materias.
   let materias = null;
   const cargarMaterias = () => (materias = materias || fetch('datos/materias.json', { cache: 'no-cache' })
     .then((r) => (r.ok ? r.json() : null)).catch(() => { materias = null; return null; }));
   // [materias]
-  const AVISO_MATERIAS = 'Materias asignadas por un programa a partir del título. Pueden tener errores.';
-  // Las cifras son las de informes/clasificador-materias-2026-12-29/resultados.json («sin_usar»); una prueba comprueba que coincidan.
-  const AYUDA_MATERIAS = `<p>De qué trata el proyecto, según su <b>título</b>; no se lee el articulado. Un proyecto puede tener varias materias y cuenta en cada una: las cifras por materia suman más que el total de proyectos.</p>
-    <p><b>Cómo se asignan</b>: cada vez que se actualizan los datos, un programa busca en el título las expresiones propias de cada materia y las combina con el resto de las palabras mediante un modelo estadístico (regresión logística, con <a href="https://scikit-learn.org">scikit-learn</a>). Al clasificar no interviene ningún modelo de lenguaje.</p>
-    <p><b>De qué aprendió</b>: de 1.764 títulos ya clasificados, entre ellos los proyectos presentados hasta el 28 de diciembre de 2026. Esos ejemplos los clasificó una inteligencia artificial; una persona resolvió dudas en 72.</p>
-    <p><b>Cuánto acierta</b>: en 373 proyectos que no conocía, 85 de cada 100 materias asignadas coincidieron con la clasificación de referencia, y encontró 78 de cada 100. Falla más en integridad pública y derechos humanos.</p>
+  const AVISO_MATERIAS = 'Materias asignadas por un programa a partir del título y la sumilla. Pueden tener errores.';
+  // Las cifras son las de informes/materias-lexico-2026-12-30/resultados.json («sin_usar», con asociaciones); una prueba comprueba que coincidan.
+  const AYUDA_MATERIAS = `<p>De qué trata el proyecto, según su <b>título</b> y su <b>sumilla</b> (el resumen del portal); no se lee el articulado. Un proyecto puede tener varias materias y cuenta en cada una: las cifras por materia suman más que el total de proyectos.</p>
+    <p><b>Cómo se asignan</b>: cada vez que se actualizan los datos, un programa busca en el título y en la sumilla las expresiones propias de cada materia y las combina con el resto de las palabras del título mediante un modelo estadístico (regresión logística, con <a href="https://scikit-learn.org">scikit-learn</a>).</p>
+    <p><b>Palabras nuevas y contexto</b>: en los proyectos recién llegados, un segundo paso lee la frase entera. Dos diccionarios temáticos (<a href="https://op.europa.eu/es/web/eu-vocabularies/dataset/-/resource?uri=http://publications.europa.eu/resource/dataset/eurovoc">EuroVoc</a> y <a href="https://www.wikidata.org">Wikidata</a>) proponen materias para palabras que no habíamos previsto, y un <a href="https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">modelo de inteligencia artificial</a> que mide el parecido entre textos las confirma o las descarta: un tanque de guerra es Defensa, y uno de leche, no. Ese modelo funciona en nuestro propio programa y no redacta nada. Todavía confunde algunos contextos.</p>
+    <p><b>En qué se basa cada una</b>: la ficha del proyecto distingue lo que <b>dice el título</b>, lo que <b>dice la sumilla</b> y lo que solo está en el <b>nombre de una norma citada</b>, que es una pista más débil. Si ninguna de las expresiones que buscamos aparece, la materia figura como <b>inferida</b>: la sugiere el modelo por parecido con otros proyectos, y eso no la prueba.</p>
+    <p><b>De qué aprendió</b>: de 1.764 títulos ya clasificados, con sus sumillas, entre ellos los proyectos presentados hasta el 28 de diciembre de 2026. Esos ejemplos los clasificó una inteligencia artificial; una persona resolvió dudas en 98.</p>
+    <p><b>Cuánto acierta</b>: en 373 proyectos que no conocía, 86 de cada 100 materias asignadas coincidieron con la clasificación de referencia, y encontró 83 de cada 100. Esa referencia es la lectura de una inteligencia artificial, no la de una persona, y con esos proyectos se compararon versiones del programa; se volverá a medir con los que lleguen. Encuentra menos materias de integridad pública y derechos humanos.</p>
     <p>No es una clasificación oficial del Congreso ni dice si el proyecto está a favor o en contra de algo.</p>`;
   // Los proyectos con la materia `m`; con «-», los que no tienen ninguna.
-  const tieneMateria = (M, id, m) => !m || (m === '-' ? !M.de[id]?.length : (M.de[id] || []).some((x) => x[0] === m));
+  const tieneMateria = (M, id, m) => !m || (m === '-' ? !M.pl[id]?.length : (M.pl[id] || []).some((x) => x[0] === m));
   const opcionesMateria = (M, ids) => [...Object.entries(M.nombres).sort((a, b) => a[1].localeCompare(b[1], 'es')), ['-', 'Sin materia asignada']]
     .map(([k, t]) => [k, t, ids.filter((id) => tieneMateria(M, id, k)).length]).filter((x) => x[2]);
-  const materiasFila = (M, id) => (M?.de[id]?.length ? `<span class="materias">${M.de[id].map(([k]) => `<span class="materia">${esc(M.nombres[k])}</span>`).join('')}</span>` : '');
+  const materiasFila = (M, id) => (M?.pl[id]?.length ? `<span class="materias">${M.pl[id].map(([k]) => `<span class="materia">${esc(M.nombres[k])}</span>`).join('')}</span>` : '');
+  // En qué se basa una materia: [código, expresión, dónde está, día en que se leyó la sumilla]. «t» título, «s» sumilla; con «n», solo en el
+  // nombre de una norma citada; «td», una palabra del título que está en el diccionario temático. Sin expresión es una inferencia y no se cita nada.
+  function baseMateria([, t, donde = 't', dia]) {
+    if (!t) return '<b>inferida</b> por parecido con otros proyectos o con términos de esa materia. Ninguna de las expresiones que buscamos aparece en el título ni en la sumilla disponible.';
+    const donde1 = donde[0] === 's' ? 'la sumilla' : 'el título', cita = `«${esc(t.toLowerCase())}»`;
+    if (donde === 'td') return `el título dice ${cita}, que un diccionario temático (EuroVoc o Wikidata) relaciona con esta materia; el resto del texto no lo contradice.`;
+    return `${donde[1] === 'n' ? `${donde1} cita una norma con ${cita} en su nombre` : `${donde1} dice ${cita}`}${dia ? ` (leída el ${fecha(dia)})` : ''}.`;
+  }
   function materiasFicha(M, id, c) {
     if (!M) return '';
-    const xs = M.de[id], a = ayuda(AYUDA_MATERIAS, 'Cómo se asignan las materias');
-    if (!xs?.length) return `<p class="meta">${xs ? 'Sin materia: por el título no se puede asignar ninguna con suficiente seguridad.' : 'Materias: todavía sin asignar.'} ${a.b}</p>${a.c}`;
-    return `<div class="materias"><b>${xs.length === 1 ? 'Materia' : 'Materias'}</b>${xs.map(([k]) => `<a class="materia" href="#/${c}/iniciativas/m/${k}">${esc(M.nombres[k])}</a>`).join('')}${a.b}</div>${a.c}
-      <details class="materias-porque"><summary>${xs.length === 1 ? 'Asignada' : 'Asignadas'} por un programa a partir del título: ver por qué</summary>
-        <ul>${xs.map(([k, t]) => `<li><b>${esc(M.nombres[k])}</b>${t ? `: por «${esc(t.toLowerCase())}»` : ''}</li>`).join('')}</ul>
-        <p class="meta">Se muestra la expresión del título que más pesó en cada una. Pueden tener errores.</p></details>`;
+    const xs = M.pl[id], a = ayuda(AYUDA_MATERIAS, 'Cómo se asignan las materias');
+    if (!xs?.length) return `<p class="meta">${xs ? 'Sin materia: por el título y la sumilla no se puede asignar ninguna con suficiente seguridad.' : 'Materias: todavía sin asignar.'} ${a.b}</p>${a.c}`;
+    return `<div class="materias"><b>${xs.length === 1 ? 'Materia' : 'Materias'}</b>${xs.map(([k, t]) => `<a class="materia${t ? '' : ' inferida'}" href="#/${c}/iniciativas/m/${k}">${esc(M.nombres[k])}</a>`).join('')}${a.b}</div>${a.c}
+      <details class="materias-porque"><summary>${xs.length === 1 ? 'Asignada' : 'Asignadas'} por un programa a partir del título y la sumilla: ver en qué se basa${xs.length === 1 ? '' : ' cada una'}</summary>
+        <ul>${xs.map((x) => `<li><b>${esc(M.nombres[x[0]])}</b>: ${baseMateria(x)}</li>`).join('')}</ul>
+        <p class="meta">Pueden tener errores.</p></details>`;
   }
   // Para las estadísticas: { nombres, de: fila → códigos }. Las filas van en el orden de la lista de proyectos; si alguna no
   // coincide en estado y proponente (archivos de fechas distintas), null: mejor sin materias que con las de otro proyecto.
   function materiasEstadisticas(M, x, lista) {
     if (!M || !x || x.filas.length !== lista.length || x.filas.some((f, i) => x.estados[f[1]] !== lista[i][3] || x.proponentes[f[2]] !== lista[i][4])) return null;
-    return { nombres: M.nombres, de: new Map(x.filas.map((f, i) => [f, (M.de[lista[i][0]] || []).map((m) => m[0])])) };
+    return { nombres: M.nombres, de: new Map(x.filas.map((f, i) => [f, (M.pl[lista[i][0]] || []).map((m) => m[0])])) };
   }
   // [/materias]
 
@@ -1975,6 +2126,42 @@
       ${moc && saludo.size ? '<label class="meta"><input type="checkbox" data-sin-saludo> Sin las de saludo</label>' : ''}</div>
       <div class="botones-fila">${mat ? `${lista('mat', 'Solo la materia', 'Todas', Object.entries(mat.nombres).sort((a, b) => az(a[1], b[1])))}${lista('ban', 'Solo la bancada', 'Todas', bancadas.map((b) => [b, b]))}` : ''}<label class="meta">Ordenar por <select data-ord aria-label="Ordenar las barras"></select></label></div><div class="est-cuerpo"></div></div>`;
   }
+  function seccionGraficosVotacion(d, e, modo) {
+    const h = hemicicloPartes(d, e, modo);
+    const w = (d.alianzas || []).find((x) => x.id === 'todo');
+    const wn = w?.metodos?.wnominate?.['2'];
+    const cut = wn?.cortes?.[e.id];
+    const porBancada = modo === 'bancada';
+    const ayuda = `<p>El hemiciclo muestra los escaños con registro en la votación. Las coordenadas W-NOMINATE son los puntos ideales de los parlamentarios, estimados con todas las votaciones informativas del periodo; la recta de esta votación separa el lado predicho Sí (verde) del lado predicho No (rojo). Solo se ajusta con votos Sí y No; las abstenciones y ausencias quedan fuera del ajuste y no se les asigna un lado. Los colores siguen el selector «Colorear por»: voto o bancada.</p>`;
+    if (!wn?.cortes || !cut) {
+      return `<section class="voto-graficos-sec" aria-labelledby="voto-graficos-titulo">
+        ${titulo('h2', 'Hemiciclo y coordenadas W-NOMINATE', ayuda, ' id="voto-graficos-titulo"')}
+        <div class="voto-graficos">
+          <div class="voto-grafico"><h3 class="voto-grafico__titulo">Hemiciclo</h3><div class="voto-grafico__hemi">${h.svg}</div></div>
+          <div class="voto-grafico"><h3 class="voto-grafico__titulo">Coordenadas W-NOMINATE</h3><p class="meta">Esta votación no tiene recta W-NOMINATE: el ajuste solo usa votaciones con votos Sí y No, y aquí no hubo ambas posiciones.</p></div>
+        </div>
+        <div class="voto-leyendas">
+          <div class="voto-leyenda"><span class="voto-leyenda__titulo">Leyenda</span>${h.leyenda}</div>
+        </div>
+      </section>`;
+    }
+    const v = { ux: cut[0], uy: cut[1], c: cut[2] };
+    const p = pmLinea(cut);
+    const nota = porBancada
+      ? `Colores por bancada; los puntos atenuados corresponden a quienes no votaron.${wn.puntos.length < d.parlamentarios.length ? ` Las coordenadas W-NOMINATE incluyen ${wn.puntos.length} de los ${d.parlamentarios.length} parlamentarios.` : ''}`
+      : 'En W-NOMINATE, los puntos fuera de Sí, No y Abstención se muestran en gris.';
+    return `<section class="voto-graficos-sec" aria-labelledby="voto-graficos-titulo">
+      ${titulo('h2', 'Hemiciclo y coordenadas W-NOMINATE', ayuda, ' id="voto-graficos-titulo"')}
+      <div class="voto-graficos">
+        <div class="voto-grafico"><h3 class="voto-grafico__titulo">Hemiciclo</h3><div class="voto-grafico__hemi">${h.svg}</div></div>
+        <div class="voto-grafico"><h3 class="voto-grafico__titulo">Coordenadas W-NOMINATE</h3><div class="pm-wnom wnom-ficha">${pmSvgWnominate(d, wn, e, v, porBancada)}</div></div>
+      </div>
+      <div class="voto-leyendas">
+        <div class="voto-leyenda"><span class="voto-leyenda__titulo">Leyenda</span>${h.leyenda}<p class="meta">${nota}</p><p class="meta">Recta de la votación: x·cos θ + y·sin θ = p, con θ = ${p.theta.toFixed(1).replace('.', ',')}° y p = ${p.p.toFixed(3).replace('.', ',')}.</p></div>
+      </div>
+    </section>`;
+  }
+
   async function evento(c, id, modo) {
     const [d, debIdx] = await Promise.all([cargar(c), cargarIndiceDebates()]);
     const e = d.porId[id];
@@ -2002,12 +2189,12 @@
       <p class="meta">${fecha(e.fecha)}, ${e.hora}${e.presidente ? ` · Preside: ${esc(e.presidente)}` : ''} · Fuente: <a href="${esc(pdf(e))}">acta ${e.version}, página ${e.pagina}</a>${e.estado === 'revisar' ? ' · <span class="etq aviso">por revisar: no cuadra con los totales impresos</span>' : ''}${e.estado === 'conciliado' ? ` · <span class="etq">conciliado</span> los totales generales impresos no cuadran con las filas; prevalecen las filas porque están completas y ${e.criterio === 'filas_y_rectificacion_explicita' ? 'coinciden con la rectificación impresa' : 'coinciden con el desglose impreso por bancada'}` : ''}${e.const ? ` · <span class="etq">${e.const.length} constancia${e.const.length > 1 ? 's' : ''}</span>` : ''}${e.clase ? ` · ${CLASE[e.clase] || e.clase}: no cuenta en los indicadores de asistencia` : ''}</p>
       ${vot ? tramiteVotacion(e) : ''}
       <div class="botones" role="group" aria-label="Colorear por"><button data-modo="voto" aria-pressed="${modo === 'voto'}">${vot ? 'Por voto' : 'Por asistencia'}</button><button data-modo="bancada" aria-pressed="${modo === 'bancada'}">Por bancada</button></div>
-      ${hemiciclo(d, e, modo)}
+      ${vot ? seccionGraficosVotacion(d, e, modo) : hemiciclo(d, e, modo)}
       ${constancias(d, e)}
       ${tablaBancadas(d, e)}
       ${proys ? `<h2>Proyectos de ley</h2><ul class="lista">${proys}</ul>` : ''}
       ${mocionesVotacion(c, e)}
-      ${mapaDeb ? `<section class="debate-evento" aria-labelledby="debate-evento-titulo"><h2 id="debate-evento-titulo">Debate previo</h2><div class="debate-previo" id="evento-debate"><p class="meta">Cargando el debate previo…</p></div></section>` : ''}`;
+      ${mapaDeb ? `<details class="debate-evento"><summary><h2 id="debate-evento-titulo">Debate previo</h2></summary><div class="debate-previo" id="evento-debate"><p class="meta">Cargando el debate previo…</p></div></details>` : ''}`;
   }
 
   // Tramos de composición: actas seguidas con la misma bancada impresa para cada escaño.
@@ -2474,7 +2661,7 @@
       <div class="tabla"><table><thead><tr><th>Nombre</th><th>Bancada</th><th>Registro como titular</th><th class="n">Asistencia en ese registro</th><th>Situación documentada</th></tr></thead><tbody>${otros.map((m) => { const p = persona(m.id); return `<tr><td><a href="#/${c}/p/${m.id}">${esc(p.nombre)}</a></td><td><span class="punto" style="background:${d.color[p.bancada] || '#ccc'}"></span> ${esc(p.bancada)}</td><td>${registro(m, false)}${omis(m)}</td><td class="n">${pct(m.A, m.n)} <span class="meta">(${m.A} de ${m.n})</span></td><td>${situacion(m)}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
       ${supl.length ? `<p><b>Suplentes que asistieron</b>: ${supl.map((m) => `<a href="#/${c}/p/${m.id}">${esc(persona(m.id).nombre)}</a> (${m.supl})`).join(', ')}.</p>` : ''}`;
     const moduloSesiones = `<h2>Sesiones (${com.sesiones.length})</h2><ul class="lista">${sesiones || '<li>Sin sesiones registradas.</li>'}</ul>`;
-    const activo = /^(mds|pca)-[23]d$/.test(modo || '') ? 'analisis' : 'directorio';
+    const activo = /^(mds|pca)-[23]d$|^wnominate-2d$/.test(modo || '') ? 'analisis' : 'directorio';
     const modulos = [
       ['directorio', 'Directorio', moduloDirectorio],
       ['proyectos', 'Proyectos de ley', moduloProyectos],
@@ -3439,7 +3626,9 @@
   function coordenadas(d, w, metodo, dims) {
     const r = w.metodos[metodo][dims];
     const otra = w.metodos[metodo][dims === '2' ? '3' : '2'];
-    const ajuste = metodo === 'pca'
+    const ajuste = metodo === 'wnominate'
+      ? `W-NOMINATE 2D: acierto ${pctN(r.acierto)} sobre ${r.observaciones.toLocaleString(NUM)} votos Sí/No en ${r.votos} votaciones; fuera del ajuste quedan ${r.abstenciones.toLocaleString(NUM)} abstenciones y ${r.sin_voto.toLocaleString(NUM)} ausencias o votos sin posición.`
+      : metodo === 'pca'
       ? `Varianza explicada acumulada de las ${dims} componentes visibles: ${pctN(r.varianza)} (con ${dims === '2' ? 3 : 2}: ${pctN(otra.varianza)}).`
       : `Estrés-1 de Kruskal: ${r.estres.toFixed(3).replace('.', ',')} (con ${dims === '2' ? 3 : 2} dimensiones: ${otra.estres.toFixed(3).replace('.', ',')}); r² entre distancias de voto y del mapa: ${r.r2.toFixed(3).replace('.', ',')}. No es varianza explicada.`;
     const enMapa = new Set(r.puntos.map((p) => p[0]));
@@ -4015,25 +4204,27 @@
     const ws = d.alianzas;
     const w = ws.find((x) => x.id === wid) || ws[0];
     const [metodo, dimsTxt] = (vistaCoord || 'mds-2d').split('-');
-    const met = metodo === 'pca' ? 'pca' : 'mds', dims = dimsTxt === '3d' ? '3' : '2';
+    const met = ['pca', 'wnominate'].includes(metodo) ? metodo : 'mds', dims = met === 'wnominate' ? '2' : dimsTxt === '3d' ? '3' : '2';
     const vots = w ? d.votaciones.filter((e) => e.info && e.fecha >= w.desde && e.fecha <= w.hasta) : [];
     const co = coincidencias(d, vots);
     const ruta = (wv, mv, dv) => `#/${c}/analisis/${wv}/${mv}-${dv}d`;
     const selector = ws.map((x) => `<a class="boton" href="${ruta(x.id, met, dims)}" aria-current="${x === w}">${x.etiqueta}</a>`).join('');
-    const selMet = [['mds', 'MDS'], ['pca', 'PCA']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, k, dims)}" aria-current="${k === met}">${t}</a>`).join('');
-    const selDim = [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
+    const selMet = [['mds', 'MDS'], ['pca', 'PCA'], ['wnominate', 'W-NOMINATE']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, k, dims)}" aria-current="${k === met}">${t}</a>`).join('');
+    const selDim = met === 'wnominate' ? '' : [['2', '2D'], ['3', '3D']].map(([k, t]) => `<a class="boton" href="${ruta(w?.id, met, k)}" aria-current="${k === dims}">${t}</a>`).join('');
     if (w) despues.push(() => { montarCoordenadas(d, w, met, dims, votosVentana(d, w)); montarCoincidencias(d, vots, co, par, div); });
     return `${w ? resumenAnalisis(d, w, vots, co) : ''}
       <p>Dos parlamentarios cercanos votaron parecido. Estar cerca no demuestra una alianza ni ubica a nadie en una posición ideológica absoluta.</p>
       ${titulo('h2', '<span id="mapa-de-alianzas"></span>Coordenadas parlamentarias', `<p>Cada punto es un parlamentario. La cercanía entre dos puntos refleja cuán a menudo votaron igual en las <b>votaciones informativas</b> que ambos votaron (las que tuvieron al menos dos posiciones distintas entre Sí, No y Abstención; una votación unánime no dice quién se parece a quién). Solo se calculan los meses con al menos 10. Con menos de ${POCAS_VOTACIONES} el mapa lleva un aviso: las posiciones son menos estables.</p><p>Cada voto se codifica como Sí = 1, No = −1 y Abstención = 0; ausencias y licencias no cuentan. Para cada par de parlamentarios se calcula la proporción de votaciones en que votaron igual, entre las que votaron ambos (al menos tres). La distancia es 1 menos esa proporción.</p>
         <p><b>MDS</b> (escalamiento multidimensional métrico) busca puntos cuyas distancias se parezcan a esas distancias de voto; se calcula por separado en 2 y en 3 dimensiones (no se añade una Z a la vista 2D). Su ajuste se mide con el <b>estrés-1 de Kruskal</b>, √(Σ(δ − d)² / Σδ²), donde δ es la distancia de voto y d la del mapa: 0 sería un ajuste perfecto, y como usa las mismas δ se puede comparar entre 2D y 3D. También se da r², el cuadrado de la correlación entre δ y d. Ninguno de los dos es varianza explicada, y la tercera dimensión no siempre mejora mucho la representación.</p>
         <p><b>PCA</b> (componentes principales) se aplica a la matriz de distancias; ahí sí se informa la varianza explicada acumulada de las componentes visibles.</p>
+        <p><b>W-NOMINATE</b> es un modelo espacial distinto: estima puntos ideales en 2D y una frontera por votación que separa el lado predicho Sí del lado No. Se ajusta con máxima verosimilitud usando <b>solo votos Sí y No</b>. Las <b>ausencias</b> (y códigos sin posición) son datos faltantes; las <b>abstenciones</b> tampoco entran en el ajuste binario, porque tratarlas como No o como un punto intermedio sesgaría la frontera. En los gráficos de cada votación se muestran aparte, sin asignarles un lado. El ajuste se resume con el porcentaje de votos Sí/No clasificados correctamente.</p>
         <p>Por convención, la vista inicial pone a Fuerza Popular a la derecha (se invierte el eje X si hace falta). Rotar la vista 3D no cambia las coordenadas; «Restablecer vista» vuelve a esa orientación. Es el mismo método del análisis del Congreso 2021–2026 de Ushnu.</p><p><b>Uso</b>: posa el cursor sobre un punto para ver su microficha y haz clic para fijarla. Con la tarjeta abierta, «Comparar con otro parlamentario» espera a que hagas clic en otro punto del mapa y muestra su distancia de voto, su coincidencia y las últimas votaciones informativas en que coinciden o votan distinto. Más rápido: haz clic en un punto y luego <b>${TECLA_VARIOS} + clic</b> en otro; repítelo en un tercero para cambiar el segundo. Acerca con los botones, la rueda del ratón o dos dedos; ${dims === '3' ? 'arrastra para girar' : 'una vez acercado, arrastra para desplazarte; doble clic acerca en ese punto'}.</p>`, ' id="coordenadas"')}
       ${ws.length ? `<div class="controles"><div class="botones" role="group" aria-label="Periodo">${selector}</div>
-        <div class="botones" role="group" aria-label="Método">${selMet}</div><div class="botones" role="group" aria-label="Dimensiones">${selDim}</div>
+        <div class="botones" role="group" aria-label="Método">${selMet}</div>${selDim ? `<div class="botones" role="group" aria-label="Dimensiones">${selDim}</div>` : ''}
         <div class="zoom" role="group" aria-label="Acercar o alejar"><button type="button" data-cam3="mas" aria-label="Acercar" title="Acercar (también con la rueda del ratón)">+</button><button type="button" data-cam3="menos" aria-label="Alejar" title="Alejar">−</button><button type="button" data-cam3="reset" aria-label="Restablecer vista" title="Restablecer vista">↺</button></div></div>
       <p class="meta">${w.votaciones} votaciones informativas, ${w.desde === w.hasta ? 'el ' + fecha(w.desde) : `del ${fecha(w.desde)} al ${fecha(w.hasta)}`}.</p>
       ${coordenadas(d, w, met, dims)}
+      ${seccionParametrosVotaciones(c, d)}
 
       ${titulo('h2', 'Bancadas: coincidencia y cohesión', '<p><b>Coincidencia</b> (celdas): porcentaje de las votaciones informativas del periodo en que la mayoría de una bancada votó igual que la mayoría de la otra. Más oscuro, más coincidencia.</p><p><b>Cohesión interna</b> (última columna): porcentaje de los votos de sus miembros que coincidieron con la mayoría de su bancada, en las mismas votaciones.</p><p>Las bancadas van de la más a la menos cohesionada.</p>', ' id="bancadas"')}
       <p class="meta">Cada celda: cuántas veces la mayoría de la bancada de la fila votó como la de la columna. Última columna: cuán unida votó cada bancada.</p>

@@ -1817,8 +1817,9 @@
   }
   // Para las estadísticas: { nombres, de: fila → códigos }. Las filas van en el orden de la lista de proyectos; si alguna no
   // coincide en estado y proponente (archivos de fechas distintas), null: mejor sin materias que con las de otro proyecto.
+  const mismaLista = (x, lista) => x.filas.length === lista.length && x.filas.every((f, i) => x.estados[f[1]] === lista[i][3] && x.proponentes[f[2]] === lista[i][4]);
   function materiasEstadisticas(M, x, lista) {
-    if (!M || !x || x.filas.length !== lista.length || x.filas.some((f, i) => x.estados[f[1]] !== lista[i][3] || x.proponentes[f[2]] !== lista[i][4])) return null;
+    if (!M || !x || !mismaLista(x, lista)) return null;
     return { nombres: M.nombres, de: new Map(x.filas.map((f, i) => [f, (M.pl[lista[i][0]] || []).map((m) => m[0])])) };
   }
   // [/materias]
@@ -1971,7 +1972,29 @@
     const suma = Object.keys(g).reduce((a, c) => a + g[c] / entre(c), 0);
     return cats.filter((c) => g[c]).map((c) => [c, (largo * g[c]) / entre(c) / suma]);
   }
+  // Las filas de una barra o de uno de sus colores: las mismas que cuenta `cruzar`. `cat` null: la barra entera.
+  const deBarra = (filas, de, k, a, plegar, cat = null) => filas.filter((f) => de(f).includes(k) && (cat === null || a(f).some((c) => plegar(c) === cat)));
   // [/cruce]
+  // Cada fila de las estadísticas con su proyecto o moción, ya escrito. Van en el orden de las listas; si no casan (archivos de fechas
+  // distintas), error: mejor sin lista que con la de otro.
+  async function fichasEstadisticas(d, clase, deBancada) {
+    const x = d.iniciativas[clase], c = d.c;
+    if (clase === 'proyectos') {
+      const L = await cargarProyectos(c);
+      if (!mismaLista(x, L.proyectos)) throw new Error('listas de fechas distintas');
+      return new Map(x.filas.map((f, i) => [f, () => {
+        const p = L.proyectos[i];
+        return `<a href="${enlaceIni('pl', p[0])}">Proyecto ${p[1]}: ${esc(corto(legible(p[5]), 220))}</a><br><span class="meta">${fecha(p[2])} · ${esc(dondeEsta(p[10], L.etapas))}<br>${p[9] ? quienPropone(p) : esc(deBancada(f))}${firmanAhora(p, 160)}</span>`;
+      }]));
+    }
+    await cargarSaludos();
+    const ms = Object.entries(mociones).filter(([, m]) => m.camara === c).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+    if (ms.length !== x.filas.length || x.filas.some((f, i) => x.tipos[f[0]] !== ms[i][1].tipo || x.estados[f[1]] !== ms[i][1].estado)) throw new Error('listas de fechas distintas');
+    return new Map(x.filas.map((f, i) => [f, () => {
+      const [id, m] = ms[i], mas = m.firmantes.length - 3;
+      return `<a href="${enlaceIni('moc', id)}">Moción ${m.numero}: ${esc(corto(legible(m.sumilla), 220))}</a><br><span class="meta">${fecha(m.fecha)} · ${esc(legible(m.estado))}<br>${esc(m.tipo)}${m.firmantes.length ? ` · ${esc(deBancada(f))}: ${firmantesMocion(c, mas > 0 ? { ...m, firmantes: m.firmantes.slice(0, 3), adherentes: 0 } : m)}${mas > 0 ? ` y ${mas} más` : ''}` : ''}</span>`;
+    }]));
+  }
   const tasa = (v) => v.toLocaleString(NUM, { minimumFractionDigits: v < 1 ? 2 : 1, maximumFractionDigits: v < 1 ? 2 : 1 });
   let nEst = 0;
   // mat: las materias de cada fila (materiasEstadisticas), o null si no hay; añade «Materia» y los filtros por materia y bancada.
@@ -2066,17 +2089,18 @@
         // la mayoría). En los demás desgloses solo si se ordena por ella: ninguna bancada o materia se destaca sin que se pida.
         const destacada = cat || (orden[des] ? cats.find((k) => k === 'En comisión') || cats[0] : '');
         const tope = Math.max(...top.map(valor), cap && estado.agr === 'bancada' ? 0 : 1);
-        const barra = (r) => {
+        const cosas = (n) => `${n.toLocaleString(NUM)} ${moc ? (n === 1 ? 'moción' : 'mociones') : n === 1 ? 'proyecto' : 'proyectos'}`;
+        const barra = (r, i) => {
           const [k, g, n] = r;
           // El largo es el número de iniciativas (o cuántas por miembro); si una cuenta en varias categorías, los tramos se reparten ese largo.
           const segs = repartir(g, cats, estado.pct ? 100 : (100 * valor(r)) / tope, entreCat).map(([c, w]) => {
             const ms = cap ? miembros[des === 'bancada' ? c : k] : 0;
             const tip = `${des ? `${c}: ${g[c]} (${pct(g[c], n)})` : `${g[c]} de ${filas.length}`}${cap ? `; ${tasa(g[c] / ms)} por miembro (${ms})` : ''}`;
-            return `<i style="width:${w.toFixed(2)}%;background:${des ? colorCat(c) : color[k] || 'var(--azul)'}" title="${esc(tip)}"></i>`;
+            return `<i data-cat="${cats.indexOf(c)}" style="width:${w.toFixed(2)}%;background:${des ? colorCat(c) : color[k] || 'var(--azul)'}" title="${esc(tip)}"></i>`;
           }).join('');
           const parte = cap && modo === 'n' ? tasa(deCat(r, destacada)) : cap && des === 'bancada' ? pct(cuota(r), 1) : pct(g[destacada] || 0, n);
           const primera = destacada ? ` <span class="meta">${parte} ${orden[des] ? esc(enFrase(destacada)) : `<span class="punto" style="background:${colorCat(destacada)}" title="${esc(destacada)}"></span>`}</span>` : '';
-          return `<div class="fila-barra">${enlace[k] ? `<a href="${enlace[k]}">${esc(k)}</a>` : `<span>${esc(k)}${cap && estado.agr === 'bancada' ? ` <span class="meta" title="Miembros">${miembros[k]}</span>` : ''}</span>`}<div class="barra ancha apilada">${segs}</div><b>${cap && estado.agr === 'bancada' ? tasa(valor(r)) : n}${primera}</b></div>`;
+          return `<div class="fila-barra" data-barra="${i}">${enlace[k] ? `<a href="${enlace[k]}">${esc(k)}</a>` : `<span>${esc(k)}${cap && estado.agr === 'bancada' ? ` <span class="meta" title="Miembros">${miembros[k]}</span>` : ''}</span>`}<div class="barra ancha apilada">${segs}</div><b><button type="button" class="est-ver" aria-expanded="false" aria-label="${esc(`${k}: ver la lista (${cosas(n)})`)}">${cap && estado.agr === 'bancada' ? tasa(valor(r)) : n.toLocaleString(NUM)}</button>${primera}</b></div>`;
         };
         const notas = {
           clase: moc ? 'Clase: regla fija sobre el tipo del portal. «Declarativas»: saludos y pedidos de interés nacional; «Control político»: interpelación, invitación, censura o vacancia; «Comisiones»: especiales o de investigación.'
@@ -2099,9 +2123,54 @@
           cap ? `<p><b>Por miembro</b>: ${moc ? 'mociones' : 'proyectos'} entre los miembros que tiene hoy la bancada: el número junto a cada nombre. ${des === 'bancada' ? 'Los colores se reparten la barra como si todas las bancadas tuvieran el mismo tamaño; su largo sigue siendo el total. ' : ''}En las bancadas pequeñas, una sola persona cambia mucho la cifra. No mide el trabajo ni la calidad de lo presentado.</p>` : '',
           moc && sin ? '<p>Sin las de saludo.</p>' : ''].join(''), 'Cómo se cuenta');
         caja.querySelector('.est-cuerpo').innerHTML = `<p class="meta est-cifra">${filas.length.toLocaleString(NUM)} ${estado.mat || estado.ban ? `de ${x.filas.length.toLocaleString(NUM)} ` : ''}${moc ? 'mociones' : 'proyectos'}${moc && sin ? ' (sin las de saludo)' : ''}${cap && !estado.ban ? ` · ${tasa(filas.length / Object.values(miembros).reduce((a, b) => a + b, 0))} por miembro en toda la cámara` : ''} ${explica.b}</p>${explica.c}${[estado.agr, des].includes('materia') || estado.mat ? `<p class="meta">${AVISO_MATERIAS}</p>` : ''}
-          ${leyenda}<div class="barras">${top.map(barra).join('')}
-          ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}${cap && elegidas.length > filas.length ? `<p class="meta">Fuera de esta cuenta: ${(elegidas.length - filas.length).toLocaleString(NUM)} ${moc ? 'sin autor identificado' : 'que no presentó una bancada actual (el Ejecutivo, otras instituciones o el periodo 2021-2026)'}.</p>` : ''}${sinGrupo ? `<p class="meta">No aparecen aquí ${sinGrupo.toLocaleString(NUM)} ${moc ? 'sin autor identificado' : 'sin autor parlamentario'}.</p>` : ''}</div>
+          ${leyenda}<p class="meta">Pulsa ${des ? 'un color, o el número de la barra,' : 'una barra'} para ver la lista.</p><div class="est-dos"><div class="barras">${top.map(barra).join('')}
+          ${resto.length ? `<p class="meta">Y ${resto.length} más (${resto.reduce((a, r) => a + r[2], 0)}).</p>` : ''}${cap && elegidas.length > filas.length ? `<p class="meta">Fuera de esta cuenta: ${(elegidas.length - filas.length).toLocaleString(NUM)} ${moc ? 'sin autor identificado' : 'que no presentó una bancada actual (el Ejecutivo, otras instituciones o el periodo 2021-2026)'}.</p>` : ''}${sinGrupo ? `<p class="meta">No aparecen aquí ${sinGrupo.toLocaleString(NUM)} ${moc ? 'sin autor identificado' : 'sin autor parlamentario'}.</p>` : ''}</div><div class="est-lado"></div></div>
           ${des ? `<details class="est-tabla"${estado.tabla ? ' open' : ''}><summary>Ver la tabla completa</summary><div></div></details>` : ''}`;
+        // La lista de una barra se abre a la derecha o, si no cabe, debajo de ella, con todos sus colores para elegir: los tramos finos no se aciertan con el dedo.
+        const barras = caja.querySelector('.barras'), lado = caja.querySelector('.est-lado');
+        const cerrar = () => { caja.querySelector('.est-lista')?.remove(); barras.querySelector('.activa')?.classList.remove('activa'); barras.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false'); };
+        const abrir = (i, cat) => {
+          cerrar();
+          const r = top[i], linea = barras.querySelector(`[data-barra="${i}"]`), boton = linea.querySelector('.est-ver'), panel = document.createElement('section');
+          const suyas = (c) => deBarra(filas, (f) => claves(f, estado.agr), r[0], sub, K.plegar, c);
+          const filtros = [estado.mat && mat.nombres[estado.mat], estado.ban, moc && sin && 'sin las de saludo'].filter((t) => t && t !== r[0]);
+          panel.className = 'est-lista';
+          panel.setAttribute('aria-label', `Lista: ${r[0]}`);
+          panel.tabIndex = -1;
+          panel.innerHTML = `<button class="micro__x" type="button" aria-label="Cerrar la lista" title="Cerrar la lista">×</button>
+            <p><b>${esc(r[0])}</b>${filtros.length ? ` <span class="meta">${esc(filtros.join(' · '))}</span>` : ''}</p>
+            ${des ? `<label class="meta">Ver <select>${[null, ...cats.filter((c) => r[1][c])].map((c) => `<option value="${c === null ? '' : cats.indexOf(c)}"${c === cat ? ' selected' : ''}>${esc(c === null ? 'Todo' : c)} (${(c === null ? r[2] : r[1][c]).toLocaleString(NUM)})</option>`).join('')}</select></label>` : ''}
+            <ul class="lista" aria-live="polite"><li class="meta">Cargando…</li></ul><nav class="paginas" aria-label="Páginas de la lista" hidden></nav>`;
+          if (getComputedStyle(lado).display === 'none') linea.after(panel);
+          else { lado.append(panel); panel.style.marginTop = `${linea.offsetTop - barras.offsetTop}px`; }  // a la altura de su barra
+          linea.classList.add('activa');
+          boton.setAttribute('aria-expanded', 'true');
+          const nav = panel.querySelector('nav'), ul = panel.querySelector('ul'), pag = paginador(nav, 5);
+          const pintarLista = (fichas, c) => {
+            const xs = suyas(c);
+            ul.innerHTML = xs.map((f) => `<li>${fichas.get(f)()}</li>`).join('');
+            nav.hidden = xs.length <= 5;
+            pag.aplicar([...ul.children], true);
+          };
+          panel.querySelector('.micro__x').addEventListener('click', () => { cerrar(); boton.focus(); });
+          fichasEstadisticas(d, clase, (f) => deBancada(f)).then((fichas) => {
+            if (!panel.isConnected) return;
+            const s = panel.querySelector('select'), elegida = () => (s?.value ? cats[+s.value] : null);
+            pintarLista(fichas, elegida());
+            s?.addEventListener('change', () => pintarLista(fichas, elegida()));
+          }).catch(() => { ul.innerHTML = '<li class="meta">No se pudo cargar la lista. Recarga la página e inténtalo de nuevo.</li>'; });
+        };
+        barras.addEventListener('click', (ev) => {
+          const linea = ev.target.closest('.fila-barra');
+          if (!linea || ev.target.closest('a')) return;
+          // El color se busca por la posición horizontal: vale pulsar un poco por encima o por debajo de una barra tan fina.
+          const tramo = ev.target.closest('button') ? null : [...linea.querySelectorAll('[data-cat]')].find((t) => { const q = t.getBoundingClientRect(); return ev.clientX >= q.left && ev.clientX <= q.right + 1; });
+          const cat = des && tramo ? cats[+tramo.dataset.cat] : null, clave = `${linea.dataset.barra}|${cat}`;
+          const abierta = linea.querySelector('[aria-expanded="true"]') && barras.dataset.abierta === clave;
+          if (abierta) cerrar(); else abrir(+linea.dataset.barra, cat);
+          if (!ev.detail) caja.querySelector('.est-lista')?.focus();  // con el teclado, a la lista, que no va justo después
+          barras.dataset.abierta = clave;
+        });
         // La tabla completa: todos los grupos y todas las categorías, sin plegar. En filas, lo que tenga más elementos.
         const det = caja.querySelector('.est-tabla');
         const tabla = () => {

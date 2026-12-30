@@ -974,7 +974,7 @@
   // Rankings (rankings.js): el bloque de Análisis y la página con la lista completa.
   const datosRankings = {};
   async function moduloRankings(d) {
-    const [M, datos, lista, Mat] = await Promise.all([import('./rankings.js?v=20261231h'),
+    const [M, datos, lista, Mat] = await Promise.all([import('./rankings.js?v=20261231i'),
       (datosRankings[d.c] = datosRankings[d.c] || fetch(`datos/${d.c}-rankings.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)), cargarProyectos(d.c).catch(() => null), cargarMaterias()]);
     const x = d.iniciativas?.proyectos;
     if (Mat && lista && d.matTodo === undefined) d.matTodo = materiasEstadisticas(Mat, x, lista.proyectos);

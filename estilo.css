@@ -774,6 +774,9 @@ details.debate-evento[open] > summary { margin-bottom: 8px; }
     box-shadow: 1px 0 0 var(--linea);
   }
   .tabla thead th:first-child { z-index: 2; }
+  /* En los rankings la primera es el puesto: se fija la segunda, el nombre, para saber de quién es cada fila. */
+  .tabla table#rk-tabla > thead tr > th:first-child, .tabla table#rk-tabla > tbody tr > td:first-child { position: static; box-shadow: none; }
+  .tabla table#rk-tabla > thead tr > th:nth-child(2), .tabla table#rk-tabla > tbody tr > td:nth-child(2) { position: sticky; left: 0; z-index: 1; min-width: 150px; max-width: 170px; background: #fff; box-shadow: 1px 0 0 var(--linea); }
   .tabla tr.alerta td:first-child { background: #fff4d6; }
   .tabla td, .tabla th { overflow-wrap: break-word; }
 }

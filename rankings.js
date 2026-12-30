@@ -4,12 +4,12 @@
 
 // ---------- Funciones puras (pruebas/test_rankings.py) ----------
 
-// Puestos: el de cada uno es 1 + cuántos van por delante, así que los empates lo comparten. Entre empatados, por nombre.
+// Puestos seguidos: los empatados comparten el suyo y después viene el siguiente número (1, 2, 2, 3). Entre empatados, por nombre.
 export function puestos(xs, asc = false) {
   const s = asc ? 1 : -1;
   const orden = [...xs].sort((a, b) => s * (a.v - b.v) || a.nombre.localeCompare(b.nombre, 'es', { numeric: true }));
   let puesto = 0;
-  return orden.map((x, k) => { if (!k || x.v !== orden[k - 1].v) puesto = k + 1; return { ...x, puesto }; });
+  return orden.map((x, k) => { if (!k || x.v !== orden[k - 1].v) puesto++; return { ...x, puesto }; });
 }
 // Los n primeros y todos los que empatan con el último. Si así pasan de `max` (hay empates de decenas), solo los n y cuántos más hay.
 export function primeros(filas, n = 5, max = 15) {
@@ -286,7 +286,7 @@ const AYUDA_MIEMBROS = '<p><b>Por miembro</b>: la cantidad entre los miembros qu
 const pulsar = (attr, ops, actual, etq) => `<div class="botones" role="group" aria-label="${etq}">${ops.map(([k, t]) => `<button type="button" data-${attr}="${k}" aria-pressed="${k === actual}">${t}</button>`).join('')}</div>`;
 
 const AYUDA_BLOQUE = `<p>Cada ranking mide <b>una sola cosa</b>. No hay una nota global ni un «mejor parlamentario»: habría que decidir cuánto pesa cada cosa, y ese orden sería una opinión.</p>
-  <p><b>Empates</b>: comparten puesto. Si no caben todos, se dice cuántos faltan.</p>
+  <p><b>Empates</b>: comparten puesto, y después viene el siguiente número: tras varios en el 3, el 4. Si no caben todos, se dice cuántos faltan.</p>
   <p><b>Cada cifra se puede comprobar</b>: púlsala y se abre la lista de lo que cuenta.</p>
   <p><b>Con muy pocos datos no hay ranking</b>: de proyectos y mociones hace falta, en promedio, al menos una autoría por miembro de la cámara.</p>
   <p>La bancada es la actual, la de la última acta.</p>`;

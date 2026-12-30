@@ -4035,7 +4035,7 @@
       return;
     }
     caja.innerHTML = '<p class="meta">Cargando la vista 3D…</p>';
-    import('./coord3d.js?v=20261228a').then(({ montar }) => {
+    import('./coord3d.js?v=20261231c').then(({ montar }) => {
       if (!caja.isConnected) return;
       caja.innerHTML = '';
       const v3 = montar(caja, lugares.map((L) => ({ i: L.k, x: L.x, y: L.y, z: L.z, n: L.ids.length, gajos: L.gajos })), {
@@ -4612,6 +4612,6 @@
 
   window.addEventListener('hashchange', rutear);
   montarBuscadorGlobal();
-  document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231b').then((m) => m.abrir()));
+  document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231c').then((m) => m.abrir()));
   rutear();
 })();

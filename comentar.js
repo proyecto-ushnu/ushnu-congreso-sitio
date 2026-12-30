@@ -12,8 +12,6 @@ function crear() {
   dlg = document.createElement('dialog');
   dlg.className = 'com';
   dlg.setAttribute('aria-labelledby', 'com-t');
-  // Solo donde se puede comprobar que lo compartido es esta misma pestaña (CropTarget: Chrome, Edge y afines, en computadora).
-  const capturable = !!navigator.mediaDevices?.getDisplayMedia && 'CropTarget' in window;
   dlg.innerHTML = `
     <form method="dialog" class="com__f" novalidate>
       <div class="com__cab">
@@ -32,10 +30,10 @@ function crear() {
       <div class="com__lab">Captura de pantalla <span class="com__opc">(opcional)</span></div>
       <div class="com__cap">
         <div class="com__cap-btns">
-          ${capturable ? '<button type="button" class="com__b" data-capturar>Capturar esta página</button>' : ''}
+          <button type="button" class="com__b" data-capturar>Capturar esta página</button>
           <label class="com__b">Subir una imagen<input type="file" accept="image/png,image/jpeg,image/webp" data-archivo hidden></label>
         </div>
-        <p class="com__ayuda">${capturable ? 'Solo se captura esta página del observatorio, nunca otras pestañas ni ventanas. ' : ''}También puedes pegar una imagen aquí (Ctrl+V o ⌘V).</p>
+        <p class="com__ayuda">Se dibuja la parte de esta página que tienes a la vista, sin pedir permisos: nunca otras pestañas ni ventanas. También puedes pegar una imagen aquí (Ctrl+V o ⌘V).</p>
         <div class="com__vista" hidden>
           <div class="com__herr" role="radiogroup" aria-label="Qué hace el ratón sobre la captura">
             <label><input type="radio" name="herr" value="marcar" checked> Marcar un recuadro</label>
@@ -85,40 +83,47 @@ function aviso(txt, error) {
   m.classList.toggle('es-error', !!error);
 }
 
-// Captura de la pestaña: el navegador pide permiso y el diálogo se esconde mientras tanto.
+// La página se dibuja a sí misma (modern-screenshot): sin pedir permisos y sin poder ver otras pestañas ni ventanas.
+// El diálogo no sale en el dibujo (filter) y sigue abierto, con el aviso de que se está dibujando.
 async function capturar() {
-  dlg.close();
-  let flujo;
+  const boton = dlg.querySelector('[data-capturar]');
+  boton.disabled = true;
+  aviso('Dibujando la página…');
+  const vacias = [];
   try {
-    flujo = await navigator.mediaDevices.getDisplayMedia({
-      video: { displaySurface: 'browser' }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include',
-      surfaceSwitching: 'exclude', monitorTypeSurfaces: 'exclude', systemAudio: 'exclude',
+    const { domToCanvas } = await import('./vendor/modern-screenshot/index.mjs');
+    const x = scrollX, y = scrollY, cab = document.querySelector('.cab');
+    // Filas y elementos de lista fuera de la vista: se dibujan vacíos con su altura real (en listas largas, copiar su
+    // contenido tardaría mucho), así lo visible no se mueve. La marca va en el original y se quita al terminar.
+    document.querySelectorAll('#app tr, #app li').forEach((n) => {
+      if (n.parentElement.closest('[data-com-h]')) return;
+      const r = n.getBoundingClientRect();
+      if (r.height && (r.bottom < 0 || r.top > innerHeight)) { n.dataset.comH = r.height; vacias.push(n); }
     });
-    // cropTo solo acepta un elemento de la pestaña que se está compartiendo: si falla, el lector eligió otra cosa.
-    const [pista] = flujo.getVideoTracks();
-    try {
-      if (pista.getSettings().displaySurface !== 'browser') throw new Error();
-      await pista.cropTo(await CropTarget.fromElement(document.body));
-    } catch {
-      throw Object.assign(new Error(), { name: 'OtraSuperficie' });
-    }
-    const v = document.createElement('video');
-    v.muted = true; v.srcObject = flujo;
-    await v.play();
-    await new Promise((r) => setTimeout(r, 450)); // que desaparezca el aviso del navegador
-    const c = document.createElement('canvas');
-    c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0);
+    const oculto = (n) => n.nodeType === 1 && !n.getClientRects().length && getComputedStyle(n).display === 'none';
+    const c = await domToCanvas(document.body, {
+      width: innerWidth, height: innerHeight, scale: Math.min(2, devicePixelRatio || 1), backgroundColor: '#f6f7fb',
+      // Fuera: el diálogo, lo oculto (display: none; p. ej. tablas de otras pestañas) y el interior de las filas vacías.
+      filter: (n) => n !== dlg && !oculto(n) && !n.parentElement?.parentElement?.closest('[data-com-h]'),
+      onCloneEachNode: (k) => { if (k.dataset?.comH) Object.assign(k.style, { boxSizing: 'border-box', height: `${k.dataset.comH}px` }); },
+      style: { transform: `translate(${-x}px, ${-y}px)`, transformOrigin: '0 0' },
+      // La cabecera es fija: en la copia, se pone donde está ahora la vista.
+      onCloneNode: (copia) => {
+        const k = copia.querySelector('.cab');
+        if (!k || !cab) return;
+        Object.assign(k.style, { position: 'absolute', top: `${y}px`, left: '0', right: '0', zIndex: '5' });
+        const hueco = document.createElement('div');
+        hueco.style.height = `${cab.offsetHeight}px`;
+        k.before(hueco);
+      },
+    });
     ponerBase(c);
-  } catch (e) {
-    abrir();
-    if (e?.name === 'OtraSuperficie') aviso('Solo se puede capturar esta página del observatorio. Lo que elegiste se descartó sin verse ni enviarse.', true);
-    else if (e?.name !== 'NotAllowedError') aviso('No se pudo capturar la página. Puedes subir una imagen o pegarla.', true);
-    return;
+  } catch {
+    aviso('No se pudo capturar la página. Puedes subir una imagen o pegarla.', true);
   } finally {
-    flujo?.getTracks().forEach((t) => t.stop());
+    vacias.forEach((n) => delete n.dataset.comH);
+    boton.disabled = false;
   }
-  abrir();
 }
 
 function cargarArchivo(a) {

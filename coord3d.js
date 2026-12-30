@@ -8,7 +8,7 @@ const INICIO = new THREE.Vector3(0, 0, 3.4);
 
 export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   const ancho = () => caja.clientWidth, alto = () => Math.max(320, Math.min(560, caja.clientWidth * 0.66));
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); // preserveDrawingBuffer: para que «Comentar» pueda capturarlo
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(ancho(), alto());
   renderer.domElement.setAttribute('tabindex', '0');

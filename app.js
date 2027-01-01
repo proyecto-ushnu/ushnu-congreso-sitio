@@ -4086,7 +4086,7 @@
       return;
     }
     caja.innerHTML = '<p class="meta">Cargando la vista 3D…</p>';
-    import('./coord3d.js?v=20261231c').then(({ montar }) => {
+    import('./coord3d.js?v=20270101a').then(({ montar }) => {
       if (!caja.isConnected) return;
       caja.innerHTML = '';
       const v3 = montar(caja, lugares.map((L) => ({ i: L.k, x: L.x, y: L.y, z: L.z, n: L.ids.length, gajos: L.gajos })), {
@@ -4233,7 +4233,7 @@
       .map(([u, f], k) => `<div class="barras" data-ina-vista="${u}-${f}"${k ? ' hidden' : ''}>${lista(u, f === 'pct')}</div>`).join('');
     const barras = `<div class="botones-fila"><div class="botones" role="group" aria-label="Contar por"><button type="button" class="boton" data-ina-u="sesion" aria-pressed="true">Por jornada</button><button type="button" class="boton" data-ina-u="llamado" aria-pressed="false">Por llamado</button></div>
       <div class="botones" role="group" aria-label="Unidad"><button type="button" class="boton" data-ina-f="num" aria-pressed="true">Número</button><button type="button" class="boton" data-ina-f="pct" aria-pressed="false">Porcentaje</button></div></div>
-      <p class="meta"><span class="punto aus-l"></span> Faltas o ausencias <span class="punto par-l"></span> Asistencia parcial (llegó tarde o se fue antes; solo por jornada) <span class="punto lic-l"></span> Licencias.</p>
+      <p class="meta barras__ley"><span class="punto aus-l"></span> Faltas o ausencias <span class="punto par-l"></span> Asistencia parcial (llegó tarde o se fue antes; solo por jornada) <span class="punto lic-l"></span> Licencias.</p>
       ${vistas}`;
     despues.push(() => document.querySelectorAll('[data-ina-u], [data-ina-f]').forEach((b) => b.addEventListener('click', () => {
       const grupo = b.dataset.inaU ? '[data-ina-u]' : '[data-ina-f]';
@@ -4258,7 +4258,7 @@
       const completa = x.n - x.a - x.q - x.l;
       return `<div class="fila-barra"><a href="#/${d.c}/sesion/${fe}">${fecha(fe)}${turno ? ` <span class="meta">(${esc(turno)})</span>` : ''}</a><div class="barra ancha apilada" title="${completa} asistieron toda la jornada, ${x.q} en parte, ${x.a} faltaron y ${x.l} con licencia, de ${x.n}"><i style="width:${w('a')}%" class="aus"></i><i style="width:${w('q')}%" class="par"></i><i style="width:${w('l')}%" class="lic"></i></div><b>${frac(completa, x.n, 'asistieron toda la jornada')}</b></div>`;
     }).join('');
-    const sesiones = `<p class="meta"><span class="punto aus-l"></span> Faltaron <span class="punto par-l"></span> Asistencia parcial <span class="punto lic-l"></span> Licencias · el resto asistió toda la jornada (la cifra de la derecha).</p>
+    const sesiones = `<p class="meta barras__ley"><span class="punto aus-l"></span> Faltaron <span class="punto par-l"></span> Asistencia parcial <span class="punto lic-l"></span> Licencias · el resto asistió toda la jornada (la cifra de la derecha).</p>
       <div class="barras por-sesion">${porSesion}</div>`;
     return { barras, serie, sesiones, n: asis.length, nSes: dias.length };
   }
@@ -4675,5 +4675,6 @@
   window.addEventListener('hashchange', rutear);
   montarBuscadorGlobal();
   document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231c').then((m) => m.abrir()));
+  import('./captura.js?v=20270101a').then((m) => m.montar(app)).catch((err) => console.error(err));
   rutear();
 })();

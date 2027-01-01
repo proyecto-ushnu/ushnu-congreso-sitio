@@ -43,6 +43,9 @@ No se usa código ni diseño de otros proyectos. `unimauro/congreso-abierto-peru
 ## Dependencias de la página
 
 - [Three.js](https://threejs.org) 0.170.0 y su `OrbitControls` (licencia MIT, `vendor/three/LICENSE`), copiados en `vendor/three/` para la vista 3D. Se cargan solo al elegir «3D».
+- modern-screenshot (licencia MIT, `vendor/modern-screenshot/LICENSE`): dibuja la captura de «Comentar» y la imagen de cada gráfico. Se carga al usarlos.
+
+Cada gráfico lleva un icono de cámara (`captura.js`) para copiarlo o descargarlo como PNG, con fondo blanco y sin controles. Un gráfico nuevo se añade a la lista `GRAFICOS`.
 
 Mientras una sesión no tiene versión aprobada con texto, se usa la provisional. Lo que no cuadra con los totales impresos queda marcado como «por revisar».
 

@@ -165,6 +165,19 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   })();
   const alCambiar = () => { renderer.setSize(ancho(), alto()); camara.aspect = ancho() / alto(); camara.updateProjectionMatrix(); };
   window.addEventListener('resize', alCambiar);
+  // Para «Copiar o descargar» (captura.js): la misma vista, dibujada a unos `px` de ancho sobre blanco.
+  renderer.domElement.captura = (px) => {
+    const antes = renderer.getPixelRatio();
+    renderer.setPixelRatio(Math.max(antes, Math.min(4, px / ancho())));
+    renderer.render(escena, camara);
+    const c = document.createElement('canvas'), de = renderer.domElement;
+    c.width = de.width; c.height = de.height;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(de, 0, 0);
+    renderer.setPixelRatio(antes);
+    renderer.render(escena, camara);
+    return c;
+  };
 
   return {
     restablecer() { camara.position.copy(INICIO); camara.up.set(0, 1, 0); controles.target.set(0, 0, 0); camara.lookAt(0, 0, 0); controles.update(); },

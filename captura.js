@@ -1,4 +1,4 @@
-// Un botón discreto en cada gráfico para copiarlo o descargarlo como imagen (PNG, fondo blanco, sin controles).
+// Un botón discreto en cada gráfico para copiarlo o descargarlo como imagen (PNG, fondo blanco o transparente, sin controles).
 // La imagen la dibuja el navegador: no sale de él ni pide permisos.
 const ANCHO = 2000; // px que se busca para la imagen (como mucho, 4 veces el tamaño en pantalla)
 // [gráfico, dónde va el botón, su leyenda, si la tiene aparte]. El botón va en la esquina del gráfico («esquina») o junto al título.
@@ -56,7 +56,8 @@ function crearMenu() {
   menu.popover = 'auto';
   menu.setAttribute('role', 'dialog');
   menu.setAttribute('aria-label', 'Imagen del gráfico');
-  menu.innerHTML = `${window.ClipboardItem && navigator.clipboard?.write ? '<button type="button" data-cap="copiar">Copiar imagen</button>' : ''}
+  menu.innerHTML = `<label><input type="checkbox"> Fondo transparente</label>
+    ${window.ClipboardItem && navigator.clipboard?.write ? '<button type="button" data-cap="copiar">Copiar imagen</button>' : ''}
     <button type="button" data-cap="bajar">Descargar PNG</button><p class="meta" role="status"></p>`;
   menu.addEventListener('click', (ev) => { const b = ev.target.closest('[data-cap]'); if (b) hacer(b.dataset.cap); });
   document.body.append(menu);
@@ -81,11 +82,12 @@ function nombre(h) {
 }
 
 async function hacer(que) {
-  const { g, extra, nombre: archivo } = actual, bs = menu.querySelectorAll('button');
+  const { g, extra, nombre: archivo } = actual, bs = menu.querySelectorAll('button, input');
+  const fondo = menu.querySelector('input').checked ? null : '#fff';
   bs.forEach((b) => { b.disabled = true; });
   decir('Dibujando…');
   try {
-    const png = imagen(g, extra);
+    const png = imagen(g, extra, fondo);
     if (que === 'copiar') {
       // La promesa va dentro del ClipboardItem: Safari solo deja copiar durante el clic.
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
@@ -93,7 +95,7 @@ async function hacer(que) {
     } else {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(await png);
-      a.download = archivo;
+      a.download = fondo ? archivo : archivo.replace('.png', '-transparente.png');
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       decir('Descargada.');
@@ -108,15 +110,16 @@ async function hacer(que) {
 
 const aPng = (lienzo) => new Promise((ok, mal) => lienzo.toBlob((b) => (b ? ok(b) : mal(new Error('sin imagen'))), 'image/png'));
 
-async function imagen(g, extra) {
+async function imagen(g, extra, fondo) {
   const tres = g.querySelector('canvas');
-  if (tres?.captura) return aPng(tres.captura(ANCHO)); // la vista 3D se vuelve a dibujar a más resolución
+  if (tres?.captura) return aPng(tres.captura(2 * ANCHO, fondo)); // la vista 3D se vuelve a dibujar a más resolución
   const { domToCanvas } = await import('./vendor/modern-screenshot/index.mjs');
   // Se dibuja una copia, sin los controles, al lado del original para que le lleguen los mismos estilos.
   const caja = document.createElement('div');
   caja.className = 'cap__copia';
   caja.setAttribute('aria-hidden', 'true');
   caja.inert = true;
+  if (!fondo) caja.classList.add('cap__copia--sin');
   // La leyenda es la que está bajo el mismo título que el gráfico; van en el orden de la página.
   const ancho = Math.ceil(Math.max(g.getBoundingClientRect().width, g.scrollWidth || 0));
   const h = anterior(g), par = g.closest('.voto-graficos-sec'); // los dos gráficos de una votación comparten leyenda
@@ -124,6 +127,7 @@ async function imagen(g, extra) {
     .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)).forEach((x) => {
     const k = x.cloneNode(true);
     k.querySelectorAll(FUERA).forEach((y) => y.remove());
+    if (!fondo) k.querySelectorAll('svg > rect[fill="#fff"]').forEach((y) => y.remove()); // el fondo propio de los mapas
     Object.assign(k.style, { margin: x === g ? '0' : '8px 0', width: `${ancho}px`, maxWidth: 'none', border: '0' });
     caja.append(k);
   });
@@ -131,7 +135,7 @@ async function imagen(g, extra) {
   try {
     const { width, height } = caja.getBoundingClientRect();
     return await aPng(await domToCanvas(caja, {
-      width: Math.ceil(width), height: Math.ceil(height), scale: Math.max(2, Math.min(4, ANCHO / width)), backgroundColor: '#fff',
+      width: Math.ceil(width), height: Math.ceil(height), scale: Math.max(2, Math.min(4, ANCHO / width)), backgroundColor: fondo,
       style: { position: 'static' },
     }));
   } finally {

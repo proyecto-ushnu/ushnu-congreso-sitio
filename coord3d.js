@@ -38,8 +38,9 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   // por bancada y el número de parlamentarios; así ninguno tapa al otro.
   const disco = (p) => {
     const lz = document.createElement('canvas');
-    lz.width = lz.height = 128;
+    lz.width = lz.height = 256;
     const g = lz.getContext('2d'), R = 50, c = 58;
+    g.scale(2, 2);
     let a = -Math.PI / 2;
     p.gajos.forEach(([col, n]) => {
       const a1 = a + (2 * Math.PI * n) / p.n;
@@ -76,8 +77,9 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   });
   // Selección: un círculo plano negro que siempre mira a la cámara (sprite), visible aunque otro punto lo tape.
   const lienzoAnillo = document.createElement('canvas');
-  lienzoAnillo.width = lienzoAnillo.height = 128;
+  lienzoAnillo.width = lienzoAnillo.height = 256;
   const g2 = lienzoAnillo.getContext('2d');
+  g2.scale(2, 2);
   g2.strokeStyle = '#1c1c1c'; g2.lineWidth = 9; g2.beginPath(); g2.arc(64, 64, 56, 0, 2 * Math.PI); g2.stroke();
   const anillo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lienzoAnillo), depthTest: false, transparent: true }));
   anillo.scale.set(0.12, 0.12, 1);
@@ -165,17 +167,40 @@ export function montar(caja, puntos, { color, alPosar, alSalir, alClic }) {
   })();
   const alCambiar = () => { renderer.setSize(ancho(), alto()); camara.aspect = ancho() / alto(); camara.updateProjectionMatrix(); };
   window.addEventListener('resize', alCambiar);
-  // Para «Copiar o descargar» (captura.js): la misma vista, dibujada a unos `px` de ancho sobre blanco.
-  renderer.domElement.captura = (px) => {
-    const antes = renderer.getPixelRatio();
-    renderer.setPixelRatio(Math.max(antes, Math.min(4, px / ancho())));
-    renderer.render(escena, camara);
-    const c = document.createElement('canvas'), de = renderer.domElement;
-    c.width = de.width; c.height = de.height;
-    const x = c.getContext('2d');
-    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(de, 0, 0);
-    renderer.setPixelRatio(antes);
-    renderer.render(escena, camara);
+  // Para «Copiar o descargar» (captura.js): la misma vista, dibujada de nuevo a `px` de ancho (sin `fondo`, transparente). Va por
+  // cuadros, al doble de tamaño y reducidos: bordes lisos sin pedir de golpe una superficie enorme a la tarjeta gráfica.
+  renderer.domElement.captura = (px, fondo) => {
+    const a = ancho(), h = alto(), antes = renderer.getPixelRatio(), lado = 1024;
+    const W = Math.round(Math.min(px, Math.sqrt((12e6 * a) / h))), H = Math.round((W * h) / a); // 12 Mpx: el límite de Safari es 16
+    const c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = W; c.height = H;
+    if (fondo) { x.fillStyle = fondo; x.fillRect(0, 0, W, H); }
+    // Esferas con más caras, y ejes con grosor: WebGL dibuja las líneas de 1 px y a este tamaño no se verían.
+    const fina = new THREE.SphereGeometry(geo.parameters.radius, 96, 64), esferas = mallas.filter((m) => m.isMesh);
+    const grosor = 0.0008 * camara.position.length() * (560 / h);
+    const barra = new THREE.CylinderGeometry(grosor / 2, grosor / 2, 2.2, 12), tinta = new THREE.MeshBasicMaterial({ color: 0xd5d5dc });
+    const barras = [[0, 0, Math.PI / 2], [0, 0, 0], [Math.PI / 2, 0, 0]].map((giro) => { const b = new THREE.Mesh(barra, tinta); b.rotation.set(...giro); return b; });
+    esferas.forEach((m) => { m.geometry = fina; });
+    ejes.visible = false; escena.add(...barras);
+    try {
+      renderer.setPixelRatio(2);
+      for (let y0 = 0; y0 < H; y0 += lado) {
+        for (let x0 = 0; x0 < W; x0 += lado) {
+          const w = Math.min(lado, W - x0), al = Math.min(lado, H - y0);
+          renderer.setSize(w, al, false);
+          camara.setViewOffset(W, H, x0, y0, w, al);
+          renderer.render(escena, camara);
+          x.drawImage(renderer.domElement, x0, y0, w, al);
+        }
+      }
+    } finally {
+      esferas.forEach((m) => { m.geometry = geo; });
+      ejes.visible = true; escena.remove(...barras);
+      fina.dispose(); barra.dispose(); tinta.dispose();
+      camara.clearViewOffset();
+      renderer.setPixelRatio(antes); renderer.setSize(a, h);
+      renderer.render(escena, camara);
+    }
     return c;
   };
 

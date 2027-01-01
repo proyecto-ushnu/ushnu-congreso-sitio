@@ -1124,7 +1124,9 @@ tr.rk-fila .est-lista { position: sticky; left: 10px; width: min(100%, calc(100v
 .cap__menu { position: fixed; inset: auto; margin: 0; padding: 6px; border: 1px solid var(--linea); border-radius: var(--radio-md); background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .12); }
 .cap__menu button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--radio-sm); background: none; color: var(--azul); font: inherit; font-size: .92rem; text-align: left; cursor: pointer; }
 .cap__menu button:hover, .cap__menu button:focus-visible { background: #f1f3f7; }
+.cap__menu label { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; padding: 8px 12px; border-bottom: 1px solid var(--linea); font-size: .92rem; cursor: pointer; }
 .cap__menu .meta { max-width: 200px; margin: 4px 12px 6px; }
 .cap__menu .meta:empty { display: none; }
 .cap__copia { position: fixed; left: -20000px; top: 0; width: max-content; padding: 16px; background: #fff; }
+.cap__copia--sin, .cap__copia--sin > *, .cap__copia--sin .pm-wnom svg, .cap__copia--sin .matriz .cohesion { background: none; }
 .cap__copia .histo__panel { display: flow-root; }  /* la librería fija las alturas y se perdería el margen de abajo */

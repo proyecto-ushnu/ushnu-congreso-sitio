@@ -1121,6 +1121,7 @@ tr.rk-fila .est-lista { position: sticky; left: 10px; width: min(100%, calc(100v
 .cap:hover, .cap:focus-visible { opacity: 1; color: var(--azul); }
 .cap-caja { position: relative; }
 .cap--esquina { position: absolute; top: 6px; right: 6px; z-index: 1; margin: 0; }
+.hemi > .cap--esquina { grid-area: 1 / 1 / 2 / 2; }  /* la esquina del hemiciclo, no la de la leyenda que va al lado */
 .cap__menu { position: fixed; inset: auto; margin: 0; padding: 6px; border: 1px solid var(--linea); border-radius: var(--radio-md); background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .12); }
 .cap__menu button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--radio-sm); background: none; color: var(--azul); font: inherit; font-size: .92rem; text-align: left; cursor: pointer; }
 .cap__menu button:hover, .cap__menu button:focus-visible { background: #f1f3f7; }

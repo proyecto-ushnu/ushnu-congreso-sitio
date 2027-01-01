@@ -896,7 +896,7 @@
       if (voto === 'A') return `<circle cx="${cx}" cy="${cy}" r="4.6" fill="#fff4d6" stroke="#9a6b00" stroke-width="1.8"><title>${esc(nombre)} · Abstención</title></circle>`;
       return `<circle cx="${cx}" cy="${cy}" r="3" fill="#e1e1e8" stroke="#9a9aa8" stroke-width=".8" opacity=".85"><title>${esc(nombre)} · sin voto</title></circle>`;
     }).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Coordenadas W-NOMINATE de la votación ${esc(e.id)}: puntos por parlamentario, ${porBancada ? 'coloreados por bancada' : 'coloreados por voto'}, y línea que separa Sí de No">
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mapa de posiciones de la votación ${esc(e.id)}: puntos por parlamentario, ${porBancada ? 'coloreados por bancada' : 'coloreados por voto'}, y línea que separa Sí de No">
       <style>.pm-lado{font:700 13px system-ui,sans-serif;opacity:.78}</style>
       <rect width="${W}" height="${H}" fill="#fff"/>${poly(pos, '#e9f5ea')}${poly(neg, '#fdeeee')}
       ${etq(pos, 'Sí', '#2e7d32')}${etq(neg, 'No', '#c62828')}${linea}${circulos}</svg>`;
@@ -914,8 +914,23 @@
     if (!votos.length) return '';
     const uid = `pm-${c}`;
     despues.push(() => montarParametrosVotaciones(d, wn, votos, uid));
-    return `${titulo('h2', 'Votaciones en el plano (θ, p)', '<p>Cada votación informativa es un punto en el plano de parámetros: su recta W-NOMINATE <code>u<sub>x</sub>x + u<sub>y</sub>y = c</code> se normaliza a <code>x·cosθ + y·sinθ = p</code>, con θ entre 0° y 180°. Haz clic en un punto para ver la votación, su resultado y su gráfico W-NOMINATE.</p>', ' id="votaciones-parametros"')}
-      <p class="meta">${votos.length} votaciones informativas con recta W-NOMINATE · clic en un punto para ver el detalle.</p>
+    const ayuda = `<p><b>Cada punto es una votación del Pleno.</b> El gráfico resume cómo se dividió el voto en cada votación informativa del periodo: qué parlamentarios quedaron de un lado y cuáles del otro de la línea que separa el Sí del No.</p>
+      <ul>
+        <li><b>Un punto, una votación.</b> Haz clic en un punto para ver la fecha, el asunto, el resultado y el mapa de posiciones de quienes votaron Sí, No o se abstuvieron.</li>
+        <li><b>De izquierda a derecha (θ): la dirección de la línea divisoria.</b> Dos votaciones con θ parecido dividen a los parlamentarios de forma parecida. Los extremos 0° y 180° son la misma dirección; se muestran separados solo para leer el plano como un cuadrado.</li>
+        <li><b>De abajo arriba (p): qué tan lejos del centro pasa esa línea.</b> Cerca de 0 pasa cerca del centro del mapa de posiciones; cuanto más lejos en valor absoluto, más cerca queda de un borde y menos parlamentarios quedan del lado minoritario. El signo de p no significa «Sí» ni «No».</li>
+        <li><b>Puntos juntos = divisiones parecidas; puntos alejados = el voto se dividió de otra manera.</b></li>
+      </ul>
+      <p class="meta">No es un mapa geográfico ni un eje de izquierda a derecha: es un resumen de cómo se agruparon los votos. Solo entran votaciones informativas del periodo; las abstenciones y ausencias no se usan para estimar la línea divisoria.</p>`;
+    return `${titulo('h2', 'Votaciones en el plano', ayuda, ' id="votaciones-parametros"')}
+      <div class="pm-explica"><p><b>Cómo leer este gráfico.</b> Cada punto es una votación. Los ejes no son geográficos ni políticos: resumen cómo se dividió el voto entre los parlamentarios.</p>
+        <ul class="pm-explica__lista">
+          <li><b>Horizontal (θ):</b> dirección de la línea que separa a quienes votaron Sí de quienes votaron No. Puntos parecidos en horizontal = divisiones parecidas.</li>
+          <li><b>Vertical (p):</b> qué tan lejos del centro pasa esa línea. Cerca de 0 = pasa cerca del centro; lejos de 0 = pasa cerca de un borde. El signo no indica «Sí» ni «No».</li>
+          <li><b>Un punto = una votación:</b> al hacer clic (o pulsar Enter) se ven su fecha, su asunto, su resultado y el mapa de posiciones de los parlamentarios.</li>
+        </ul>
+      </div>
+      <p class="meta">${votos.length} votaciones informativas del periodo · selecciona un punto para ver el detalle.</p>
       <div class="pm-votos"><div id="${uid}-lienzo" class="pm-lienzo"></div><div id="${uid}-detalle" class="pm-detalle" aria-live="polite"></div></div>`;
   }
   function montarParametrosVotaciones(d, wn, votos, uid) {
@@ -929,7 +944,8 @@
         <p class="resultado-global">${resultado(e)}</p>
         <div class="pm-wnom">${pmSvgWnominate(d, wn, e, v)}</div>
         <ul class="leyenda pm-leyenda"><li><span class="pm-muestra" style="background:#2e7d32"></span>Sí</li><li><span class="pm-muestra" style="background:#c62828"></span>No</li><li><span class="pm-muestra" style="background:#fff4d6;border:2px solid #9a6b00"></span>Abstención</li><li><span class="pm-muestra" style="background:#e1e1e8;border-color:#9a9aa8"></span>Ausente o sin voto</li></ul>
-        <p class="meta">La línea separa el lado predicho Sí (verde) del lado predicho No (rojo). Las abstenciones y ausencias quedan fuera del ajuste W-NOMINATE y no se les asigna un lado.</p>
+        <p class="meta">En el mapa de posiciones, la línea separa el lado que el método predice Sí (verde) del lado que predice No (rojo). Las abstenciones y ausencias quedan fuera del ajuste y no se les asigna un lado.</p>
+        <p class="meta">En el gráfico de arriba, la línea divisoria de esta votación apunta en esa dirección (horizontal) y pasa a esa distancia del centro (vertical).</p>
         <p class="meta"><a href="#/${d.c}/v/${esc(e.id)}">Ver la ficha de la votación</a> · θ = ${v.theta.toFixed(1).replace('.', ',')}° · p = ${v.p.toFixed(3).replace('.', ',')}</p>`;
     };
     const pintarPlano = () => {
@@ -937,7 +953,7 @@
       const iw = W - ml - mr, ih = H - mt - mb;
       const pMax = Math.max(0.25, ...votos.map((v) => Math.abs(v.p))) * 1.16;
       const px = (th) => ml + (th / 180) * iw, py = (p) => mt + ((pMax - p) / (2 * pMax)) * ih;
-      let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Votaciones en el plano de parámetros theta, p"><rect width="${W}" height="${H}" fill="#fff"/>`;
+      let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cada punto es una votación. Eje horizontal: dirección de la línea que separa Sí de No, de 0 a 180 grados. Eje vertical: qué tan lejos del centro pasa la línea divisoria."><rect width="${W}" height="${H}" fill="#fff"/>`;
       for (let th = 0; th <= 180; th += 15) {
         const x = px(th);
         s += `<line x1="${x}" y1="${mt}" x2="${x}" y2="${mt + ih}" stroke="${th === 0 || th === 180 ? '#b9b9c6' : '#ececf2'}" stroke-dasharray="${th === 0 || th === 180 ? '4 4' : ''}"/><text x="${x}" y="${mt + ih + 18}" text-anchor="middle" class="eje">${th}°</text>`;
@@ -947,12 +963,14 @@
         const y = py(t);
         s += `<line x1="${ml}" y1="${y}" x2="${ml + iw}" y2="${y}" stroke="${Math.abs(t) < 1e-9 ? '#8a8a99' : '#ececf2'}" stroke-width="${Math.abs(t) < 1e-9 ? 1.4 : 1}"/><text x="${ml - 8}" y="${y + 4}" text-anchor="end" class="eje">${t.toFixed(1).replace('.', ',')}</text>`;
       }
-      s += `<text x="${ml + iw / 2}" y="${H - 12}" text-anchor="middle" class="eje">θ: ángulo del normal de la recta (grados)</text><text x="15" y="${mt + ih / 2}" text-anchor="middle" transform="rotate(-90 15 ${mt + ih / 2})" class="eje">p: distancia con signo al origen</text>`;
+      s += `<text x="${ml + iw / 2}" y="${H - 12}" text-anchor="middle" class="eje">θ: dirección de la línea que separa Sí de No (grados)</text><text x="15" y="${mt + ih / 2}" text-anchor="middle" transform="rotate(-90 15 ${mt + ih * 0.5})" class="eje">p: qué tan lejos del centro pasa la línea (0 = centro)</text>`;
       votos.forEach((v) => {
         const x = px(v.theta), y = py(v.p);
-        s += `<g class="pm-pto${v.id === sel ? ' sel' : ''}" data-id="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(`${fecha(v.e.fecha)}: ${v.e.asunto}`)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="transparent"/><circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" style="fill:${v.id === sel ? '#c0392b' : '#1f2a68'}"><title>${esc(fecha(v.e.fecha))}</title></circle></g>`;
+        const c = cuenta(v.e);
+        const resumen = `${fecha(v.e.fecha)} · ${legible(v.e.asunto, v.e.presidente) || 'Votación'} · Sí ${c.S || 0}, No ${c.N || 0}, Abstención ${c.A || 0}`;
+        s += `<g class="pm-pto${v.id === sel ? ' sel' : ''}" data-id="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(resumen)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="transparent"/><circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" style="fill:${v.id === sel ? '#c0392b' : '#1f2a68'}"><title>${esc(resumen)}</title></circle></g>`;
       });
-      s += '</svg>';
+      s += `</svg><div class="pm-pie"><ul class="leyenda pm-leyenda"><li><span class="pm-muestra" style="background:#1f2a68"></span>Votación</li><li><span class="pm-muestra" style="background:#c0392b"></span>Seleccionada</li><li><span class="meta">Clic o Enter para cambiar</span></li></ul><p class="meta">0° y 180° son la misma dirección; el gráfico los muestra separados solo para leerlo como plano. Pasar el cursor por un punto muestra la fecha y el resultado.</p></div>`;
       cajaL.innerHTML = s;
       cajaL.querySelectorAll('.pm-pto').forEach((g) => {
         const act = () => { sel = g.dataset.id; pintarPlano(); pintarDetalle(); };
@@ -2953,7 +2971,7 @@
 
   async function trayectoria(d, i, m) {
     const [f, hoja] = await Promise.all([cargarFicha(d.c),
-      import('./trayectoria.js?v=7').then((t) => t.cargar(d.c, m.id, esc, fecha))
+      import('./trayectoria.js?v=11').then((t) => t.cargar(d.c, m.id, esc, fecha))
         .catch(() => ({ cuerpo: '', fuentes: '<li class="meta">No se pudo cargar la hoja de vida electoral.</li>' }))]);
     const fuenteF = `<a href="${esc(m.link)}">ficha oficial</a>${m.ficha_leida ? `, ${leido(m.ficha_leida)}` : ''}`;
     const filas = [

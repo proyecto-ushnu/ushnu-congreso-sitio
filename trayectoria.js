@@ -1,7 +1,6 @@
 // Hoja de vida declarada ante el JNE (EG 2026). Se carga solo al abrir Trayectoria; el navegador no consulta al JNE.
 const PORTAL = 'https://plataformaelectoral.jne.gob.pe/';
 const ARTICULO = { Senado: 'al', 'Cámara de Diputados': 'a la' };
-const VISIBLES = 6;
 const GRUPOS = [['Posgrado', ['posgrado', 'otro_posgrado']], ['Universitarios', ['universitario']],
   ['Técnicos y no universitarios', ['tecnico', 'no_universitario']]];
 const POLITICA = [['eleccion', 'Cargos de elección popular'], ['partidario', 'Cargos partidarios'],
@@ -16,14 +15,16 @@ function pagina(h, x, esc) {
   return h.documento && x.pagina ? `<a href="${esc(h.documento.url)}#page=${x.pagina}">p. ${x.pagina}</a>` : '';
 }
 
-function lista(items) {
-  if (items.length <= VISIBLES + 2) return `<ol class="djhv">${items.join('')}</ol>`;
-  return `<ol class="djhv">${items.slice(0, VISIBLES).join('')}</ol>
-    <details class="djhv-mas"><summary>Ver ${items.length - VISIBLES} más</summary><ol class="djhv">${items.slice(VISIBLES).join('')}</ol></details>`;
-}
+const clave = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 
-function item(fecha, titulo, debajo, meta) {
-  return `<li><span>${fecha}</span><div><strong>${titulo}</strong>${debajo ? `<br>${debajo}` : ''}${meta ? `<div class="meta">${meta}</div>` : ''}</div></li>`;
+function agrupar(filas, llave) {
+  const grupos = new Map();
+  for (const x of filas) {
+    const k = llave(x);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
+  }
+  return [...grupos.values()];
 }
 
 function intervalo(x) {
@@ -32,7 +33,7 @@ function intervalo(x) {
   if (x.desde && x.hasta) return `${x.desde}`;
   if (x.desde) return `Desde ${x.desde}`;
   if (x.hasta) return `Hasta ${x.hasta}`;
-  return x.vigente ? 'Hasta la declaración' : '—';
+  return x.vigente ? 'Hasta la declaración' : 'Sin fechas';
 }
 
 function condicion(x) {
@@ -45,6 +46,75 @@ function condicion(x) {
   else if (x.grado === 'maestro') partes.push('grado de maestro declarado');
   else if (x.grado) partes.push(x.grado);
   return partes;
+}
+
+// Línea de tiempo: una fila por cargo u ocupación (los periodos repetidos van en la misma fila), agrupadas por
+// institución; las barras comparten un eje de años. «Hasta la declaración» termina en el año en que se declaró.
+const anioRef = (h) => +((h.declaracion || h.consulta || '').slice(0, 4)) || new Date().getFullYear();
+const ini = (x) => x.desde || x.hasta || null;
+const finDe = (ref) => (x) => (x.vigente ? Math.max(ref, x.desde || ref) : x.hasta || x.desde || null);
+
+// Un mismo eje para experiencia y cargos, para poder compararlos.
+function rango(h) {
+  const fin = finDe(anioRef(h));
+  const filas = [...(h.experiencia.filas || []), ...(h.politica.filas || []).filter((x) => x.tipo !== 'renuncia')].filter(ini);
+  return filas.length ? [Math.min(...filas.map(ini)), Math.max(...filas.map(fin))] : null;
+}
+
+// Periodos contiguos o solapados del mismo cargo se leen como uno («2020–2025 · 4 periodos declarados»).
+function resumenPeriodos(periodos, fin) {
+  const tramos = [];
+  for (const x of periodos) {
+    const a = ini(x), z = fin(x), u = tramos[tramos.length - 1];
+    const solo = !x.desde || (!x.hasta && !x.vigente);
+    if (u && a && u.z && !solo && !u.solo && a <= u.z + 1) {
+      u.z = Math.max(u.z, z); u.n += 1; u.vigente = u.vigente || x.vigente;
+    } else tramos.push({ a, z, n: 1, vigente: x.vigente, solo, x });
+  }
+  const fechados = tramos.filter((t) => t.a);
+  const texto = fechados.map((t) => (t.n === 1 ? intervalo(t.x)
+    : `${t.a}–${t.vigente ? 'hasta la declaración' : t.z}`)).join(', ');
+  return { texto: periodos.length > tramos.length ? `${texto} (${periodos.length} periodos declarados)` : texto, tramos: fechados };
+}
+
+function paginas(h, filas, esc) {
+  if (!h.documento) return '';
+  const ps = [...new Set(filas.map((x) => x.pagina).filter(Boolean))].sort((a, b) => a - b);
+  return ps.map((n, i) => `<a href="${esc(h.documento.url)}#page=${n}">${i ? '' : ps.length > 1 ? 'pp. ' : 'p. '}${n}</a>`).join(', ');
+}
+
+function cronologia(filas, h, esc, notas = () => []) {
+  const fin = finDe(anioRef(h));
+  const fechadas = filas.filter((x) => ini(x));
+  const [min, max] = rango(h) || [0, 0];
+  const span = max - min + 1;
+  const pos = (y) => ((y - min) / span) * 100;
+  const paso = span <= 8 ? 1 : span <= 16 ? 2 : span <= 40 ? 5 : 10;
+  const marcas = [];
+  for (let y = Math.ceil(min / paso) * paso; y <= max; y += paso) marcas.push(y);
+  const reja = marcas.map((y) => `<i style="left:${pos(y)}%"></i>`).join('');
+  const eje = `<div class="tl-fila tl-eje" aria-hidden="true"><div></div><div class="tl-pista">${marcas.map((y) => `<span class="${pos(y) < 6 ? 'ini' : pos(y) > 90 ? 'fin' : ''}" style="left:${pos(y)}%">${y}</span>`).join('')}</div></div>`;
+  const ultimo = (xs) => Math.max(...xs.map((x) => fin(x) || 0));
+  const instituciones = agrupar(filas, (x) => clave(x.institucion)).sort((a, b) => ultimo(b) - ultimo(a));
+  const cuerpo = instituciones.map((grupo) => {
+    const roles = agrupar(grupo, (x) => clave(x.detalle)).sort((a, b) => ultimo(b) - ultimo(a));
+    const filasHtml = roles.map((rol) => {
+      const periodos = [...rol].sort((a, b) => (ini(a) || 0) - (ini(b) || 0));
+      const x0 = periodos[0];
+      const { texto, tramos } = resumenPeriodos(periodos, fin);
+      const barras = tramos.map((t) => `<b class="${t.vigente ? 'vigente' : ''}${t.solo ? ' punto' : ''}" style="left:${pos(t.a)}%;width:${t.solo ? 0 : ((t.z - t.a + 1) / span) * 100}%" title="${esc(`${x0.detalle || ''} · ${x0.institucion} · ${t.n === 1 ? intervalo(t.x) : `${t.a}–${t.vigente ? 'hasta la declaración' : t.z}`}`)}"></b>`).join('');
+      const meta = [texto, ...notas(x0), paginas(h, periodos, esc)].filter(Boolean).join(' · ');
+      return `<div class="tl-fila"><div class="tl-etq"><strong>${esc(x0.detalle || 'Sin especificar')}</strong><span class="meta">${meta}</span></div><div class="tl-pista">${reja}${barras}</div></div>`;
+    }).join('');
+    return `<div class="tl-grupo"><div class="tl-inst">${esc(grupo[0].institucion)}</div>${filasHtml}</div>`;
+  }).join('');
+  return fechadas.length ? `<div class="tl">${eje}${cuerpo}</div>` : `<div class="tl">${cuerpo}</div>`;
+}
+
+function estudios(filas, h, esc) {
+  const instituciones = agrupar([...filas].sort((a, b) => (b.anio || 0) - (a.anio || 0)), (x) => clave(x.institucion));
+  return `<ul class="fm">${instituciones.map((grupo) => `<li><div class="tl-inst">${esc(grupo[0].institucion)}</div><ul>${grupo.map((x) =>
+    `<li><strong>${esc(x.detalle || 'Sin carrera declarada')}</strong> <span class="meta">${[x.anio, ...condicion(x).map(esc), pagina(h, x, esc)].filter(Boolean).join(' · ')}</span></li>`).join('')}</ul></li>`).join('')}</ul>`;
 }
 
 function aviso(seccion, b, esc) {
@@ -66,11 +136,8 @@ function formacion(h, esc) {
     ? `<p class="meta">Educación básica: secundaria ${h.basica.secundaria ? 'completa' : 'incompleta'}.</p>` : '';
   if (b.estado !== 'declarado') return `<h2>Formación académica</h2>${aviso('formacion', b, esc)}${corregida(b, esc)}${basica}`;
   const grupos = GRUPOS.map(([titulo, niveles]) => {
-    const filas = b.filas.filter((x) => niveles.includes(x.nivel)).sort((x, y) => (y.anio || 0) - (x.anio || 0));
-    if (!filas.length) return '';
-    const items = filas.map((x) => item(x.anio || '—', esc(x.detalle || 'Sin carrera declarada'), esc(x.institucion),
-      [...condicion(x).map(esc), pagina(h, x, esc)].filter(Boolean).join(' · ')));
-    return `<h3>${titulo}</h3>${lista(items)}`;
+    const filas = b.filas.filter((x) => niveles.includes(x.nivel));
+    return filas.length ? `<h3>${titulo}</h3>${estudios(filas, h, esc)}` : '';
   }).join('');
   return `<h2>Formación académica</h2>${grupos}${corregida(b, esc)}${basica}`;
 }
@@ -78,25 +145,24 @@ function formacion(h, esc) {
 function experiencia(h, esc) {
   const b = h.experiencia;
   if (b.estado !== 'declarado') return `<h2>Experiencia laboral</h2>${aviso('experiencia', b, esc)}`;
-  const filas = [...b.filas].sort((x, y) => (!!y.vigente - !!x.vigente) || (y.hasta || y.desde || 0) - (x.hasta || x.desde || 0) || (y.desde || 0) - (x.desde || 0));
-  return `<h2>Experiencia laboral</h2>${lista(filas.map((x) => item(esc(intervalo(x)), esc(x.detalle || 'Ocupación no especificada'),
-    esc(x.institucion), pagina(h, x, esc))))}${corregida(b, esc)}`;
+  return `<h2>Experiencia laboral</h2>${cronologia(b.filas, h, esc)}${corregida(b, esc)}`;
 }
 
 function politica(h, esc) {
   const b = h.politica;
   if (b.estado !== 'declarado') return `<h2>Trayectoria política previa</h2>${aviso('politica', b, esc)}`;
+  const notas = (x) => [x.sin_fechas ? 'sin fechas interpretables en la declaración' : '',
+    x.cargo_solo_digital && x.detalle ? 'cargo según la tabla digital; el PDF no marca ninguna casilla' : ''].filter(Boolean);
   const partes = POLITICA.map(([tipo, titulo]) => {
-    const filas = b.filas.filter((x) => x.tipo === tipo)
-      .sort((x, y) => (!!y.vigente - !!x.vigente) || (y.hasta || y.desde || y.anio || 0) - (x.hasta || x.desde || x.anio || 0));
+    const filas = b.filas.filter((x) => x.tipo === tipo);
     if (!filas.length) return '';
-    const items = filas.map((x) => (tipo === 'renuncia'
-      ? item(x.anio || '—', esc(x.institucion), '', pagina(h, x, esc))
-      : item(esc(intervalo(x)), esc(x.detalle || 'Cargo no especificado en la declaración'), esc(x.institucion),
-        [x.sin_fechas ? 'Sin fechas interpretables en la declaración' : '',
-          x.cargo_solo_digital && x.detalle ? 'Cargo según la tabla digital; el PDF no marca ninguna casilla' : '',
-          pagina(h, x, esc)].filter(Boolean).join(' · '))));
-    return `<h3>${titulo}</h3>${lista(items)}`;
+    if (tipo === 'renuncia') {
+      const items = [...filas].sort((a, b2) => (b2.anio || 0) - (a.anio || 0)).map((x) =>
+        `<li><strong>${esc(x.institucion)}</strong> <span class="meta">${[x.anio, pagina(h, x, esc)].filter(Boolean).join(' · ')}</span></li>`);
+      return `<h3>${titulo}</h3><ul class="fm renuncias">${items.join('')}</ul>`;
+    }
+    const sinCargo = filas.map((x) => (x.detalle ? x : { ...x, detalle: 'Cargo no especificado en la declaración' }));
+    return `<h3>${titulo}</h3>${cronologia(sinCargo, h, esc, notas)}`;
   }).join('');
   return `<h2>Trayectoria política previa</h2>${partes}${corregida(b, esc)}`;
 }

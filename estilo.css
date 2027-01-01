@@ -1,16 +1,31 @@
 html { overflow-x: clip; }
-.djhv { list-style: none; padding: 0; margin: .25rem 0 0; }
-.trayectoria-djhv h3 { font-size: 1rem; margin: 1.1rem 0 .4rem; color: var(--azul); }
-.djhv-mas summary { cursor: pointer; color: var(--azul); margin: 0 0 .5rem 8rem; }
+.trayectoria-djhv h3 { font-size: 1rem; margin: 1.3rem 0 .4rem; color: var(--azul); }
 .fuentes-tray { padding-left: 1.1rem; }
 .fuentes-tray li { margin: .35rem 0; max-width: 80ch; }
-.djhv li { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1rem; }
-.djhv li > span { color: var(--azul); font-variant-numeric: tabular-nums; }
-.djhv li > div { position: relative; border-left: 2px solid var(--linea); padding: 0 0 1rem 1rem; overflow-wrap: anywhere; }
-.djhv li > div::before { content: ""; position: absolute; left: -5px; top: .45em; width: 8px; height: 8px; border-radius: 50%; background: var(--azul); }
-@media (max-width: 520px) {
-  .djhv li { grid-template-columns: 1fr; gap: .25rem; }
-  .djhv-mas summary { margin-left: 0; }
+/* Hoja de vida: estudios agrupados por institución y línea de tiempo de experiencia y cargos */
+.fm, .fm ul { list-style: none; padding: 0; margin: 0; }
+.fm > li { margin: 0 0 .8rem; }
+.fm ul li { margin: .15rem 0; overflow-wrap: anywhere; }
+.fm.renuncias li { margin: .2rem 0; }
+.tl-inst { font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--gris); margin: .2rem 0 .15rem; overflow-wrap: anywhere; }
+.tl { margin: .3rem 0 0; }
+.tl-grupo { padding: .35rem 0; border-top: 1px solid var(--linea); }
+.tl-fila { display: grid; grid-template-columns: minmax(10rem, 22rem) minmax(0, 1fr); gap: 1rem; align-items: center; padding: .2rem 0; }
+.tl-etq { overflow-wrap: anywhere; }
+.tl-etq .meta { display: block; font-variant-numeric: tabular-nums; }
+.tl-pista { position: relative; height: 1.1rem; }
+.tl-pista i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--linea); }
+.tl-pista b { position: absolute; top: .3rem; height: .5rem; min-width: .5rem; border-radius: 4px; background: var(--azul); }
+.tl-pista b.vigente { background: linear-gradient(90deg, var(--azul) 70%, #8f95b8); }
+.tl-pista b.punto { width: .6rem !important; height: .6rem; top: .25rem; border-radius: 50%; }
+.tl-eje { padding: 0 0 .1rem; }
+.tl-eje .tl-pista { height: 1rem; }
+.tl-eje span { position: absolute; transform: translateX(-50%); font-size: .75rem; color: var(--gris); font-variant-numeric: tabular-nums; }
+.tl-eje span.ini { transform: none; }
+.tl-eje span.fin { transform: translateX(-100%); }
+@media (max-width: 560px) {
+  .tl-fila { grid-template-columns: 1fr; gap: .15rem; }
+  .tl-eje > div:first-child { display: none; }
 }
 :root {
   --azul: #1f2a68;
@@ -314,6 +329,12 @@ tr.alerta td { background: #fff4d6; }
 .zoom-etq { font: 600 12px system-ui, sans-serif; fill: var(--gris); }
 .coord__lienzo svg:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
 /* Análisis: votaciones en el plano de parámetros */
+.pm-explica { border: 1px solid var(--linea); border-radius: var(--radio-md); background: #fff; padding: 10px 14px; margin: 0 0 12px; }
+.pm-explica p { margin: .25rem 0; }
+.pm-explica__lista { margin: .45rem 0 0; padding-left: 1.15rem; }
+.pm-explica__lista li { margin: .3rem 0; }
+.pm-pie { padding: 2px 10px 8px; }
+.pm-pie .meta { margin: 2px 0 0; }
 .pm-votos { display: grid; grid-template-columns: minmax(0, 3fr) minmax(250px, 2fr); gap: 20px; align-items: start; }
 @media (max-width: 800px) { .pm-votos { grid-template-columns: 1fr; } }
 .pm-lienzo { background: #fff; border: 1px solid var(--linea); border-radius: var(--radio-md); }

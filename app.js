@@ -4668,11 +4668,18 @@
       : sec === 'comisiones' && arg && modo !== 'v' ? c + sec + arg
       : sec === 'rankings' ? c + sec
       : sec === 'p' ? c + 'p' + arg : location.hash.replace(/\/(voto|bancada)$/, '');
-    if (vista !== ultimaVista) { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }
+    if (vista !== ultimaVista) { window.scrollTo(0, 0); app.focus({ preventScroll: true }); contar(); }
     ultimaVista = vista;
   }
 
   window.addEventListener('hashchange', rutear);
+  // Visitas con GoatCounter (sin cookies ni datos personales): una por vista, no por cada cambio de filtro.
+  let gcPendiente = null;
+  function contar() {
+    const v = { path: '/' + location.hash.replace(/^#\/?/, ''), title: document.title };
+    if (window.goatcounter?.count) window.goatcounter.count(v); else gcPendiente = v;
+  }
+  document.getElementById('gc')?.addEventListener('load', () => { if (gcPendiente && window.goatcounter?.count) { window.goatcounter.count(gcPendiente); gcPendiente = null; } });
   montarBuscadorGlobal();
   document.getElementById('btn-comentar')?.addEventListener('click', () => import('./comentar.js?v=20261231c').then((m) => m.abrir()));
   import('./captura.js?v=20270101b').then((m) => m.montar(app)).catch((err) => console.error(err));
